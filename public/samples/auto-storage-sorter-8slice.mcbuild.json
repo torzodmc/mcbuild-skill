@@ -1,0 +1,114 @@
+{
+  "version": "1.0",
+  "meta": {
+    "name": "8-Slice Overflow-Proof Item Sorter",
+    "author": "MCBuild Architect",
+    "description": "Tileable 8-slice ImpulseSV item sorter hall with locked filter hoppers, comparators, repeaters, top input hopper feed line, and overflow chest.",
+    "style": "technical_storage",
+    "mode": "technical",
+    "size": [14, 9, 11],
+    "front": "north",
+    "mcDataVersion": 4189
+  },
+  "palettes": {
+    "$frame": "polished_deepslate",
+    "$circuit_block": "stone_bricks"
+  },
+  "components": {
+    "sorter_slice": {
+      "size": [1, 6, 7],
+      "ops": [
+        {
+          "op": "points",
+          "entries": [
+            [0, 0, 2, "chest[facing=north]"],
+            [0, 0, 3, "$circuit_block"],
+            [0, 0, 4, "$circuit_block"],
+            [0, 0, 5, "$circuit_block"],
+            [0, 0, 6, "$circuit_block"],
+            [0, 1, 2, "chest[facing=north]"],
+            [0, 1, 4, "$circuit_block"],
+            [0, 1, 3, "redstone_wall_torch[facing=north]"],
+            [0, 1, 6, "$circuit_block"],
+            [0, 2, 2, "chest[facing=north]"],
+            [0, 2, 4, "$circuit_block"],
+            [0, 2, 5, "$circuit_block"],
+            [0, 2, 6, "redstone_wire"],
+            [0, 3, 5, "redstone_wire"]
+          ]
+        },
+        { "op": "redstone_component", "kind": "repeater", "pos": [0, 1, 5], "signalDir": "north", "delay": 1 },
+        { "op": "redstone_component", "kind": "hopper", "pos": [0, 2, 3], "outputsTo": "north" },
+        {
+          "op": "container",
+          "pos": [0, 3, 3],
+          "block": "hopper[facing=south]",
+          "items": [
+            { "slot": 0, "id": "oak_planks", "count": 41 },
+            { "slot": 1, "id": "stick", "count": 1 },
+            { "slot": 2, "id": "stick", "count": 1 },
+            { "slot": 3, "id": "stick", "count": 1 },
+            { "slot": 4, "id": "stick", "count": 1 }
+          ]
+        },
+        { "op": "redstone_component", "kind": "comparator", "pos": [0, 3, 4], "readsFrom": "north", "mode": "compare" },
+        { "op": "sign", "pos": [0, 2, 1], "block": "spruce_sign", "facing": "north", "lines": ["Filter", "Slice", "", ""] }
+      ]
+    }
+  },
+  "passes": [
+    {
+      "id": "1_hall_platform",
+      "description": "Walkway platform and polished deepslate frame",
+      "ops": [
+        { "op": "plane", "from": [1, 0, 0], "to": [12, 0, 9], "block": "$frame" },
+        { "op": "plane", "from": [1, 0, 1], "to": [12, 0, 3], "block": "oak_planks" },
+        { "op": "box", "from": [1, 1, 0], "to": [12, 7, 9], "block": "polished_deepslate", "mode": "frame" }
+      ]
+    },
+    {
+      "id": "2_sorter_slices_and_feed",
+      "description": "Tile 8 sorter slices, wire top hopper bus, and add input & overflow chests",
+      "ops": [
+        {
+          "op": "repeat",
+          "component": "sorter_slice",
+          "at": [3, 1, 2],
+          "count": [8, 1, 1],
+          "step": [1, 0, 0]
+        },
+        {
+          "op": "hopper_chain",
+          "path": [
+            [2, 5, 5],
+            [3, 5, 5],
+            [4, 5, 5],
+            [5, 5, 5],
+            [6, 5, 5],
+            [7, 5, 5],
+            [8, 5, 5],
+            [9, 5, 5],
+            [10, 5, 5]
+          ],
+          "into": [11, 5, 5]
+        },
+        { "op": "set", "pos": [2, 6, 5], "block": "chest[facing=north]" },
+        { "op": "set", "pos": [11, 5, 5], "block": "chest[facing=north]" },
+        { "op": "redstone_component", "kind": "hopper", "pos": [11, 4, 5], "outputsTo": "down" },
+        { "op": "set", "pos": [11, 3, 5], "block": "chest[facing=north]" },
+        { "op": "sign", "pos": [2, 6, 4], "block": "oak_sign", "facing": "north", "lines": ["INPUT", "CHEST", "", ""] },
+        { "op": "sign", "pos": [11, 3, 4], "block": "oak_sign", "facing": "north", "lines": ["OVERFLOW", "CHEST", "", ""] }
+      ]
+    },
+    {
+      "id": "3_hall_enclosure_and_lighting",
+      "description": "Walkway roof skylight and lantern lighting",
+      "ops": [
+        { "op": "plane", "from": [2, 7, 1], "to": [11, 7, 8], "block": "smooth_stone_slab[type=bottom]" },
+        { "op": "plane", "from": [3, 7, 2], "to": [10, 7, 3], "block": "tinted_glass" },
+        { "op": "set", "pos": [3, 6, 1], "block": "lantern[hanging=true]" },
+        { "op": "set", "pos": [10, 6, 1], "block": "lantern[hanging=true]" }
+      ]
+    }
+  ]
+}

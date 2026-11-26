@@ -1,0 +1,140 @@
+import {
+  BlockDefinition,
+  BlockModel,
+  Identifier,
+  TextureAtlas,
+  upperPowerOfTwo,
+  type Resources,
+  type UV,
+} from 'deepslate';
+import { BlockRegistry } from '../../core/registry/block-registry.ts';
+import type { RawBlocksJson } from '../../core/types.ts';
+import { getBlockFlagsForRender } from './tint-colors.ts';
+
+export interface DeepslateResourcesBundle {
+  resources: Resources;
+  registry: BlockRegistry;
+}
+
+let cachedPromise: Promise<DeepslateResourcesBundle> | null = null;
+
+function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = (e) => reject(new Error(`Failed to load ${src}: ${String(e)}`));
+    img.src = src;
+  });
+}
+
+export function loadDeepslateResources(): Promise<DeepslateResourcesBundle> {
+  if (cachedPromise) return cachedPromise;
+
+  cachedPromise = (async () => {
+    const [blocksJson, blockDefsJson, modelsJson, atlasJson, atlasImg] = await Promise.all([
+      fetch('/mcmeta/blocks.json').then((r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status} loading /mcmeta/blocks.json`);
+        return r.json() as Promise<RawBlocksJson>;
+      }),
+      fetch('/mcmeta/block_definitions.json').then((r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status} loading /mcmeta/block_definitions.json`);
+        return r.json() as Promise<Record<string, unknown>>;
+      }),
+      fetch('/mcmeta/models.json').then((r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status} loading /mcmeta/models.json`);
+        return r.json() as Promise<Record<string, unknown>>;
+      }),
+      fetch('/mcmeta/atlas.json').then((r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status} loading /mcmeta/atlas.json`);
+        return r.json() as Promise<Record<string, [number, number, number, number]>>;
+      }),
+      loadImage('/mcmeta/atlas.png'),
+    ]);
+
+    // TextureAtlas requires power-of-two square or power-of-two dims (2048x1520 -> 2048x2048)
+    const texSize = upperPowerOfTwo(Math.max(atlasImg.width, atlasImg.height));
+    const offscreen = document.createElement('canvas');
+    offscreen.width = texSize;
+    offscreen.height = texSize;
+    const ctx = offscreen.getContext('2d');
+    if (!ctx) {
+      throw new Error('Could not create 2D canvas context for texture atlas');
+    }
+    ctx.clearRect(0, 0, texSize, texSize);
+    ctx.drawImage(atlasImg, 0, 0);
+    const atlasImageData = ctx.getImageData(0, 0, texSize, texSize);
+
+    const uvMap: Record<string, UV> = {};
+    for (const [key, rect] of Object.entries(atlasJson)) {
+      const [rx, ry, rw, rh] = rect;
+      // Animated block textures (water_still, lava_flow, sea_lantern, etc.) stack frames vertically: clamp to frame 0!
+      const frameH = key.startsWith('block/') && rh > rw ? rw : rh;
+      const uv: UV = [
+        rx / texSize,
+        ry / texSize,
+        (rx + rw) / texSize,
+        (ry + frameH) / texSize,
+      ];
+      uvMap[`minecraft:${key}`] = uv;
+      uvMap[key] = uv;
+    }
+
+    const textureAtlas = new TextureAtlas(atlasImageData, uvMap);
+
+    const blockDefinitions = new Map<string, BlockDefinition>();
+    for (const [k, defJson] of Object.entries(blockDefsJson)) {
+      blockDefinitions.set(`minecraft:${k}`, BlockDefinition.fromJson(defJson));
+    }
+
+    const blockModels = new Map<string, BlockModel>();
+    for (const [k, modJson] of Object.entries(modelsJson)) {
+      blockModels.set(`minecraft:${k}`, BlockModel.fromJson(modJson));
+    }
+
+    const modelProvider = {
+      getBlockModel(id: Identifier): BlockModel | null {
+        return blockModels.get(id.toString()) ?? null;
+      },
+    };
+
+    for (const model of blockModels.values()) {
+      model.flatten(modelProvider);
+    }
+
+    const registry = new BlockRegistry(blocksJson);
+
+    const resources: Resources = {
+      getBlockDefinition(id: Identifier): BlockDefinition | null {
+        return blockDefinitions.get(id.toString()) ?? null;
+      },
+      getBlockModel(id: Identifier): BlockModel | null {
+        return blockModels.get(id.toString()) ?? null;
+      },
+      getTextureAtlas(): ImageData {
+        return textureAtlas.getTextureAtlas();
+      },
+      getTextureUV(texture: Identifier): UV {
+        return textureAtlas.getTextureUV(texture);
+      },
+      getPixelSize(): number {
+        return textureAtlas.getPixelSize();
+      },
+      getBlockFlags(id: Identifier) {
+        return getBlockFlagsForRender(id);
+      },
+      getBlockProperties(id: Identifier): Record<string, string[]> | null {
+        const key = id.path;
+        return key in blocksJson ? blocksJson[key][0] : null;
+      },
+      getDefaultBlockProperties(id: Identifier): Record<string, string> | null {
+        const key = id.path;
+        return key in blocksJson ? blocksJson[key][1] : null;
+      },
+    };
+
+    return { resources, registry };
+  })();
+
+  return cachedPromise;
+}

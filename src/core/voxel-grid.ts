@@ -4,7 +4,7 @@ import type {
   MaterialEntry,
   TileEntityData,
   Vec3,
-} from '../types.ts';
+} from './types.ts';
 import { blockToSurvivalItem } from './registry/aliases.ts';
 import { formatBlockState, sortProperties } from './registry/block-registry.ts';
 

@@ -203,7 +203,7 @@ export function compileBlueprint(
 
   const materials = grid.computeBillOfMaterials();
   const stats: BuildStats = {
-    size: [...grid.size],
+    size: [grid.size[0], grid.size[1], grid.size[2]],
     volume: grid.volume,
     nonAirBlocks: grid.countNonAir(),
     uniqueStates: grid.palette.length,

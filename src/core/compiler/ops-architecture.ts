@@ -9,7 +9,7 @@ import type {
   SpiralStairsOpSchema,
   StairsRunOpSchema,
 } from '../schema.ts';
-import type { HorizontalDir, Vec3 } from '../types.ts';
+import type { HorizontalDir } from '../types.ts';
 import { dirOffset, oppositeDir, rotateHorizontalDir } from '../registry/transform.ts';
 import type { VoxelGrid } from '../voxel-grid.ts';
 import { AIR_STATE } from '../voxel-grid.ts';

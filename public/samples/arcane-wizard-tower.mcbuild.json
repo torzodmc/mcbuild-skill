@@ -1,0 +1,110 @@
+{
+  "version": "1.0",
+  "meta": {
+    "name": "Arcane Wizard Tower",
+    "author": "MCBuild Architect",
+    "description": "Cylindrical stone tower with cardinal buttresses, interior spiral staircase, cantilevered amethyst library deck, and concave warped copper wizard spire.",
+    "style": "arcane_fantasy",
+    "mode": "aesthetic",
+    "size": [19, 30, 19],
+    "front": "south",
+    "mcDataVersion": 4189
+  },
+  "palettes": {
+    "$base_stone": [
+      { "block": "cobbled_deepslate", "weight": 50 },
+      { "block": "deepslate_bricks", "weight": 35 },
+      { "block": "polished_deepslate", "weight": 15 }
+    ],
+    "$tower_wall": [
+      { "block": "stone_bricks", "weight": 60 },
+      { "block": "mossy_stone_bricks", "weight": 20 },
+      { "block": "cracked_stone_bricks", "weight": 20 }
+    ],
+    "$spire_roof": [
+      { "block": "oxidized_cut_copper", "weight": 55 },
+      { "block": "warped_planks", "weight": 30 },
+      { "block": "dark_prismarine", "weight": 15 }
+    ],
+    "$dark_timber": "stripped_dark_oak_log"
+  },
+  "components": {
+    "tower_buttress": {
+      "size": [3, 12, 3],
+      "ops": [
+        { "op": "box", "from": [0, 0, 0], "to": [2, 4, 2], "block": "$base_stone" },
+        { "op": "box", "from": [0, 5, 1], "to": [2, 10, 2], "block": "$tower_wall" },
+        { "op": "set", "pos": [1, 11, 1], "block": "stone_brick_stairs[facing=south]" },
+        { "op": "set", "pos": [1, 11, 2], "block": "stone_brick_wall" }
+      ]
+    }
+  },
+  "passes": [
+    {
+      "id": "1_foundation_and_shaft",
+      "description": "Deepslate foundation cylinder, stone tower shaft, and cardinal buttresses",
+      "ops": [
+        { "op": "cylinder", "center": [9, 0, 9], "radius": 6, "height": 3, "hollow": false, "block": "$base_stone" },
+        { "op": "cylinder", "center": [9, 3, 9], "radius": 5, "height": 14, "hollow": true, "thickness": 1.3, "block": "$tower_wall" },
+        { "op": "polar_repeat", "component": "tower_buttress", "center": [9, 0, 9], "radius": 6, "count": 4, "baseRotate": 0 },
+        {
+          "op": "arch",
+          "from": [8, 1, 13],
+          "to": [10, 5, 16],
+          "style": "pointed_gothic",
+          "block": "$base_stone",
+          "trimStairs": "deepslate_brick_stairs",
+          "carveInterior": true
+        },
+        { "op": "door", "pos": [9, 1, 14], "block": "dark_oak_door", "facing": "south" }
+      ]
+    },
+    {
+      "id": "2_spiral_stairs_and_deck",
+      "description": "Interior spiral staircase, upper floor deck, and cantilevered observatory walls",
+      "ops": [
+        {
+          "op": "spiral_stairs",
+          "center": [9, 1, 9],
+          "height": 15,
+          "radius": 2,
+          "clockwise": true,
+          "pillarBlock": "deepslate_brick_wall",
+          "stairsBlock": "dark_oak_stairs",
+          "slabBlock": "dark_oak_slab"
+        },
+        { "op": "cylinder", "center": [9, 16, 9], "radius": 6, "height": 1, "hollow": false, "block": "dark_oak_planks" },
+        { "op": "box", "from": [8, 16, 8], "to": [10, 16, 10], "block": "air" },
+        { "op": "cylinder", "center": [9, 17, 9], "radius": 6, "height": 4, "hollow": true, "thickness": 1.3, "block": "dark_oak_planks" },
+        { "op": "set", "pos": [9, 18, 15], "block": "cyan_stained_glass_pane" },
+        { "op": "set", "pos": [9, 19, 15], "block": "cyan_stained_glass_pane" },
+        { "op": "set", "pos": [9, 18, 3], "block": "cyan_stained_glass_pane" },
+        { "op": "set", "pos": [9, 19, 3], "block": "cyan_stained_glass_pane" },
+        { "op": "set", "pos": [15, 18, 9], "block": "cyan_stained_glass_pane" },
+        { "op": "set", "pos": [15, 19, 9], "block": "cyan_stained_glass_pane" },
+        { "op": "set", "pos": [3, 18, 9], "block": "cyan_stained_glass_pane" },
+        { "op": "set", "pos": [3, 19, 9], "block": "cyan_stained_glass_pane" }
+      ]
+    },
+    {
+      "id": "3_concave_spire_and_arcane_interior",
+      "description": "Concave wizard spire roof, amethyst finial, enchanting alcove, and soul lanterns",
+      "ops": [
+        { "op": "cone", "baseCenter": [9, 21, 9], "radius": 7.2, "height": 9, "hollow": true, "curve": 0.65, "block": "$spire_roof" },
+        { "op": "set", "pos": [9, 29, 9], "block": "amethyst_block" },
+        { "op": "set", "pos": [9, 28, 9], "block": "sea_lantern" },
+        { "op": "set", "pos": [9, 17, 5], "block": "enchanting_table" },
+        { "op": "box", "from": [7, 17, 4], "to": [11, 18, 4], "block": "bookshelf" },
+        { "op": "set", "pos": [7, 17, 5], "block": "bookshelf" },
+        { "op": "set", "pos": [11, 17, 5], "block": "bookshelf" },
+        { "op": "set", "pos": [6, 17, 9], "block": "lectern[facing=east]" },
+        { "op": "set", "pos": [12, 17, 9], "block": "brewing_stand" },
+        { "op": "set", "pos": [9, 20, 9], "block": "soul_lantern[hanging=true]" },
+        { "op": "set", "pos": [7, 1, 16], "block": "deepslate_brick_wall" },
+        { "op": "set", "pos": [11, 1, 16], "block": "deepslate_brick_wall" },
+        { "op": "set", "pos": [7, 2, 16], "block": "soul_lantern[hanging=false]" },
+        { "op": "set", "pos": [11, 2, 16], "block": "soul_lantern[hanging=false]" }
+      ]
+    }
+  ]
+}

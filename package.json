@@ -6,7 +6,7 @@
   "description": "AI Minecraft Build Generator DSL, Compiler, Physics/Redstone Linter, Browser 3D Studio, and Litematica Exporter",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
     "fetch-assets": "tsx scripts/fetch-mcmeta.ts",

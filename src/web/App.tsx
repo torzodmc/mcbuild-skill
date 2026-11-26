@@ -1,0 +1,385 @@
+import { useCallback, useEffect, useState } from 'react';
+import type { BuildStats, LintIssue, Vec3 } from '../core/types.ts';
+import type { BlockRegistry } from '../core/registry/block-registry.ts';
+import { parseBuildBlueprint } from '../core/schema.ts';
+import { compileBlueprint, type CompiledBuild } from '../core/compiler/compile.ts';
+import { lintPhysics } from '../core/linter/physics-linter.ts';
+import { lintRedstone } from '../core/linter/redstone-linter.ts';
+import { importLitematic } from '../core/schematic/litematic.ts';
+import { importSpongeSchem } from '../core/schematic/sponge-schem.ts';
+import { importVanillaStructure } from '../core/schematic/vanilla-nbt.ts';
+import type { VoxelGrid } from '../core/voxel-grid.ts';
+import {
+  loadDeepslateResources,
+  type DeepslateResourcesBundle,
+} from './renderer/mcmeta-loader.ts';
+import type {
+  CameraMode,
+  CameraPreset,
+  RaycastHit,
+  ViewportController,
+} from './renderer/viewport-controller.ts';
+import { ViewportCanvas } from './components/ViewportCanvas.tsx';
+import {
+  SHOWCASE_SAMPLES,
+  UploadAndGalleryBar,
+  type ShowcaseOption,
+} from './components/UploadAndGalleryBar.tsx';
+import { LayerAndPassControls } from './components/LayerAndPassControls.tsx';
+import { InspectorTabs } from './components/InspectorTabs.tsx';
+import { ExportModal } from './components/ExportModal.tsx';
+
+const FALLBACK_STARTER_JSON = JSON.stringify(
+  {
+    version: '1.0',
+    meta: {
+      name: 'Starter Watchtower Shrine',
+      author: 'MCBuild Architect',
+      description: 'Fallback blueprint while showcase loads',
+      style: 'medieval',
+      mode: 'aesthetic',
+      size: [11, 14, 11],
+      front: 'south',
+      mcDataVersion: 4189,
+    },
+    palettes: {
+      $stone: [
+        { block: 'stone_bricks', weight: 60 },
+        { block: 'mossy_stone_bricks', weight: 25 },
+        { block: 'cracked_stone_bricks', weight: 15 },
+      ],
+    },
+    passes: [
+      {
+        id: '1_structure',
+        description: 'Stone base and roof',
+        ops: [
+          { op: 'box', from: [1, 0, 1], to: [9, 1, 9], block: '$stone' },
+          { op: 'box', from: [2, 2, 2], to: [8, 6, 8], block: 'oak_planks', mode: 'walls' },
+          { op: 'box', from: [2, 2, 2], to: [8, 6, 8], block: 'stripped_spruce_log', mode: 'frame' },
+          {
+            op: 'gable_roof',
+            from: [2, 7, 2],
+            to: [8, 7, 8],
+            ridgeAxis: 'z',
+            overhang: 1,
+            stairsBlock: 'spruce_stairs',
+            slabBlock: 'spruce_slab',
+            gableWallBlock: 'oak_planks',
+          },
+          { op: 'door', pos: [5, 2, 8], block: 'spruce_door', facing: 'south' },
+          { op: 'set', pos: [4, 4, 9], block: 'lantern[hanging=true]' },
+          { op: 'set', pos: [6, 4, 9], block: 'lantern[hanging=true]' },
+        ],
+      },
+    ],
+  },
+  null,
+  2
+);
+
+function runLinters(grid: VoxelGrid, reg: BlockRegistry): LintIssue[] {
+  return [...lintPhysics(grid, reg), ...lintRedstone(grid, reg)];
+}
+
+export function App() {
+  const [bundle, setBundle] = useState<DeepslateResourcesBundle | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const [selectedSampleId, setSelectedSampleId] = useState<string>(SHOWCASE_SAMPLES[0].id);
+  const [jsonSource, setJsonSource] = useState<string>('');
+  const [compileError, setCompileError] = useState<string | null>(null);
+
+  const [compiled, setCompiled] = useState<CompiledBuild | null>(null);
+  const [importedGrid, setImportedGrid] = useState<{
+    grid: VoxelGrid;
+    name: string;
+    author: string;
+    description: string;
+    stats: BuildStats;
+    issues: LintIssue[];
+  } | null>(null);
+
+  const [activePassIndex, setActivePassIndex] = useState<number>(-1);
+  const [yRange, setYRange] = useState<[number, number]>([0, 32]);
+  const [singleLayerMode, setSingleLayerMode] = useState(false);
+
+  const [cameraMode, setCameraMode] = useState<CameraMode>('orbit');
+  const [showGrid, setShowGrid] = useState(true);
+  const [presetRequest, setPresetRequest] = useState<{
+    preset: CameraPreset;
+    seq: number;
+  } | null>(null);
+  const [buildSeq, setBuildSeq] = useState(0);
+
+  const [hoveredHit, setHoveredHit] = useState<RaycastHit | null>(null);
+  const [selectedHit, setSelectedHit] = useState<RaycastHit | null>(null);
+  const [highlightPos, setHighlightPos] = useState<Vec3 | null>(null);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [draggingFile, setDraggingFile] = useState(false);
+  const [, setCtrl] = useState<ViewportController | null>(null);
+
+  const activeGrid =
+    importedGrid?.grid ??
+    (compiled
+      ? activePassIndex >= 0 && activePassIndex < compiled.passSnapshots.length
+        ? compiled.passSnapshots[activePassIndex].grid
+        : compiled.grid
+      : null);
+
+  const activeMeta = importedGrid
+    ? {
+        name: importedGrid.name,
+        author: importedGrid.author,
+        description: importedGrid.description,
+      }
+    : compiled
+      ? compiled.blueprint.meta
+      : { name: 'Loading...', author: 'MCBuild Architect', description: '' };
+
+  const activeStats = importedGrid?.stats ?? compiled?.stats ?? null;
+  const activeIssues = importedGrid?.issues ?? compiled?.issues ?? [];
+
+  const compileJsonText = useCallback(
+    (text: string, resBundle: DeepslateResourcesBundle | null = bundle) => {
+      if (!resBundle) return;
+      try {
+        const parsedRaw = JSON.parse(text);
+        const bp = parseBuildBlueprint(parsedRaw);
+        const res = compileBlueprint(bp, resBundle.registry, runLinters);
+        setImportedGrid(null);
+        setCompiled(res);
+        setCompileError(null);
+        setActivePassIndex(-1);
+        setSingleLayerMode(false);
+        setYRange([0, Math.max(0, res.grid.size[1] - 1)]);
+        setHighlightPos(null);
+        setSelectedHit(null);
+        setBuildSeq((s) => s + 1);
+      } catch (err) {
+        setCompileError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [bundle]
+  );
+
+  const loadSample = useCallback(
+    async (sample: ShowcaseOption, resBundle: DeepslateResourcesBundle) => {
+      setSelectedSampleId(sample.id);
+      try {
+        const resp = await fetch(sample.url);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const text = await resp.text();
+        setJsonSource(text);
+        compileJsonText(text, resBundle);
+      } catch {
+        setJsonSource(FALLBACK_STARTER_JSON);
+        compileJsonText(FALLBACK_STARTER_JSON, resBundle);
+      }
+    },
+    [compileJsonText]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    loadDeepslateResources()
+      .then((resBundle) => {
+        if (cancelled) return;
+        setBundle(resBundle);
+        loadSample(SHOWCASE_SAMPLES[0], resBundle);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setLoadError(err instanceof Error ? err.message : String(err));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleUploadFile = async (file: File) => {
+    if (!bundle) return;
+    const lower = file.name.toLowerCase();
+    try {
+      if (lower.endsWith('.json')) {
+        const text = await file.text();
+        setSelectedSampleId('custom');
+        setJsonSource(text);
+        compileJsonText(text, bundle);
+        return;
+      }
+
+      const buf = new Uint8Array(await file.arrayBuffer());
+      let imported: { grid: VoxelGrid; meta: { name: string; author: string; description: string } };
+      if (lower.endsWith('.litematic')) {
+        imported = importLitematic(buf, bundle.registry);
+      } else if (lower.endsWith('.schem')) {
+        imported = importSpongeSchem(buf, bundle.registry);
+      } else if (lower.endsWith('.nbt')) {
+        imported = importVanillaStructure(buf, bundle.registry);
+      } else {
+        throw new Error(`Unsupported file extension: ${file.name}`);
+      }
+
+      const issues = runLinters(imported.grid, bundle.registry);
+      const materials = imported.grid.computeBillOfMaterials();
+      const stats: BuildStats = {
+        size: [...imported.grid.size],
+        volume: imported.grid.volume,
+        nonAirBlocks: imported.grid.countNonAir(),
+        uniqueStates: imported.grid.palette.length,
+        tileEntitiesCount: imported.grid.tileEntities.size,
+        errorCount: issues.filter((i) => i.severity === 'error').length,
+        warningCount: issues.filter((i) => i.severity === 'warning').length,
+        materials,
+      };
+      setCompiled(null);
+      setCompileError(null);
+      setSelectedSampleId('custom');
+      setImportedGrid({
+        grid: imported.grid,
+        name: imported.meta.name || file.name,
+        author: imported.meta.author || 'Imported',
+        description: imported.meta.description || `Imported from ${file.name}`,
+        stats,
+        issues,
+      });
+      setSingleLayerMode(false);
+      setYRange([0, Math.max(0, imported.grid.size[1] - 1)]);
+      setBuildSeq((s) => s + 1);
+    } catch (err) {
+      setCompileError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  if (loadError) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-slate-950 p-6 text-center">
+        <div className="max-w-md rounded-xl border border-red-500/40 bg-slate-900 p-6">
+          <h1 className="text-base font-bold text-red-400">Failed to Load Vanilla Minecraft Assets</h1>
+          <p className="mt-2 text-xs text-slate-300">{loadError}</p>
+          <p className="mt-3 text-xs text-slate-400">
+            Run <code className="text-emerald-300">npm run fetch-assets</code> and restart Vite.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="flex h-screen w-screen flex-col overflow-hidden bg-slate-950 text-slate-100"
+      onDragOver={(e) => {
+        e.preventDefault();
+        setDraggingFile(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDraggingFile(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDraggingFile(false);
+        const file = e.dataTransfer.files?.[0];
+        if (file) handleUploadFile(file);
+      }}
+    >
+      <UploadAndGalleryBar
+        buildName={activeMeta.name}
+        selectedSampleId={selectedSampleId}
+        onSelectSample={(sample) => bundle && loadSample(sample, bundle)}
+        onUploadFile={handleUploadFile}
+        cameraMode={cameraMode}
+        onToggleCameraMode={setCameraMode}
+        showGrid={showGrid}
+        onToggleGrid={() => setShowGrid((g) => !g)}
+        onSnapPreset={(preset) => setPresetRequest((prev) => ({ preset, seq: (prev?.seq ?? 0) + 1 }))}
+        onOpenExport={() => setExportOpen(true)}
+        hasGrid={Boolean(activeGrid)}
+      />
+
+      <main className="relative flex flex-1 flex-col lg:flex-row min-h-0">
+        <div className="relative flex-1 min-h-[280px] lg:min-h-0">
+          {!bundle && (
+            <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-950/90 text-xs text-slate-300">
+              Loading Minecraft 1.21.4 block models &amp; texture atlas...
+            </div>
+          )}
+
+          <ViewportCanvas
+            resources={bundle?.resources ?? null}
+            grid={activeGrid}
+            yRange={yRange}
+            showGrid={showGrid}
+            cameraMode={cameraMode}
+            highlightPos={highlightPos}
+            hoveredHit={hoveredHit}
+            selectedHit={selectedHit}
+            onHover={setHoveredHit}
+            onSelect={(hit) => {
+              setSelectedHit(hit);
+              setHighlightPos(hit ? hit.pos : null);
+            }}
+            onControllerReady={setCtrl}
+            presetRequest={presetRequest}
+            buildSeq={buildSeq}
+          />
+
+          {activeGrid && (
+            <LayerAndPassControls
+              maxGridY={Math.max(0, activeGrid.size[1] - 1)}
+              yRange={yRange}
+              singleLayerMode={singleLayerMode}
+              onChangeYRange={setYRange}
+              onToggleSingleLayer={setSingleLayerMode}
+              passes={compiled?.passSnapshots ?? []}
+              activePassIndex={activePassIndex}
+              onSelectPass={setActivePassIndex}
+            />
+          )}
+        </div>
+
+        <InspectorTabs
+          buildName={activeMeta.name}
+          buildDescription={activeMeta.description}
+          stats={activeStats}
+          issues={activeIssues}
+          jsonSource={jsonSource}
+          compileError={compileError}
+          onChangeJsonSource={setJsonSource}
+          onRecompile={(override) => compileJsonText(override ?? jsonSource)}
+          onFocusVoxel={(pos) => {
+            if (activeGrid) {
+              const maxY = activeGrid.size[1] - 1;
+              if (pos[1] < yRange[0] || pos[1] > yRange[1]) {
+                setSingleLayerMode(false);
+                setYRange([0, maxY]);
+              }
+            }
+            setHighlightPos(pos);
+          }}
+        />
+
+        {draggingFile && (
+          <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center border-4 border-dashed border-emerald-400 bg-slate-950/80 backdrop-blur-sm">
+            <div className="rounded-xl bg-slate-900 px-6 py-4 text-center shadow-2xl border border-emerald-500/40">
+              <div className="text-base font-bold text-emerald-300">Drop to Open in 3D Studio</div>
+              <div className="mt-1 text-xs text-slate-400">
+                Supports .mcbuild.json, .litematic, .schem, and .nbt
+              </div>
+            </div>
+          </div>
+        )}
+      </main>
+
+      <ExportModal
+        key={`${activeMeta.name}-${exportOpen}`}
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        grid={activeGrid}
+        defaultName={activeMeta.name}
+        defaultAuthor={activeMeta.author}
+        defaultDescription={activeMeta.description}
+      />
+    </div>
+  );
+}

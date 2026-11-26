@@ -1,0 +1,205 @@
+import { useRef } from 'react';
+import {
+  Box,
+  Compass,
+  Download,
+  Eye,
+  Grid,
+  Move3d,
+  Upload,
+} from 'lucide-react';
+import type { CameraMode, CameraPreset } from '../renderer/viewport-controller.ts';
+
+export interface ShowcaseOption {
+  id: string;
+  label: string;
+  url: string;
+  badge: string;
+}
+
+export const SHOWCASE_SAMPLES: ShowcaseOption[] = [
+  {
+    id: 'gothic-alchemist-house',
+    label: 'Gothic Alchemist House',
+    url: '/samples/gothic-alchemist-house.mcbuild.json',
+    badge: 'Architecture',
+  },
+  {
+    id: 'arcane-wizard-tower',
+    label: 'Arcane Wizard Tower',
+    url: '/samples/arcane-wizard-tower.mcbuild.json',
+    badge: 'Architecture',
+  },
+  {
+    id: 'auto-storage-sorter-8slice',
+    label: '8-Slice Item Sorter Hall',
+    url: '/samples/auto-storage-sorter-8slice.mcbuild.json',
+    badge: 'Redstone',
+  },
+  {
+    id: 'observer-sugarcane-farm',
+    label: 'Observer Sugarcane Farm',
+    url: '/samples/observer-sugarcane-farm.mcbuild.json',
+    badge: 'Farm',
+  },
+];
+
+interface UploadAndGalleryBarProps {
+  buildName: string;
+  selectedSampleId: string;
+  onSelectSample: (sample: ShowcaseOption) => void;
+  onUploadFile: (file: File) => void;
+  cameraMode: CameraMode;
+  onToggleCameraMode: (mode: CameraMode) => void;
+  showGrid: boolean;
+  onToggleGrid: () => void;
+  onSnapPreset: (preset: CameraPreset) => void;
+  onOpenExport: () => void;
+  hasGrid: boolean;
+}
+
+export function UploadAndGalleryBar({
+  buildName,
+  selectedSampleId,
+  onSelectSample,
+  onUploadFile,
+  cameraMode,
+  onToggleCameraMode,
+  showGrid,
+  onToggleGrid,
+  onSnapPreset,
+  onOpenExport,
+  hasGrid,
+}: UploadAndGalleryBarProps) {
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  return (
+    <header className="flex h-13 shrink-0 items-center justify-between gap-3 border-b border-slate-800 bg-slate-900/95 px-4">
+      <div className="flex items-center gap-3 min-w-0">
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+            <Box className="h-4.5 w-4.5" />
+          </div>
+          <div className="leading-tight">
+            <div className="text-sm font-bold tracking-tight text-slate-100">
+              MCBuild Studio
+            </div>
+            <div className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
+              DSL · 3D · Litematic
+            </div>
+          </div>
+        </div>
+
+        <div className="h-5 w-px bg-slate-800" />
+
+        <label className="flex items-center gap-2 text-xs text-slate-400">
+          <span className="hidden sm:inline">Showcase:</span>
+          <select
+            value={selectedSampleId}
+            onChange={(e) => {
+              const found = SHOWCASE_SAMPLES.find((s) => s.id === e.target.value);
+              if (found) onSelectSample(found);
+            }}
+            className="rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-100 outline-none focus:border-emerald-500"
+          >
+            {SHOWCASE_SAMPLES.map((s) => (
+              <option key={s.id} value={s.id}>
+                [{s.badge}] {s.label}
+              </option>
+            ))}
+            {selectedSampleId === 'custom' && (
+              <option value="custom">Custom: {buildName}</option>
+            )}
+          </select>
+        </label>
+
+        <input
+          ref={inputRef}
+          type="file"
+          accept=".json,.mcbuild.json,.litematic,.schem,.nbt"
+          className="hidden"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) onUploadFile(file);
+            e.target.value = '';
+          }}
+        />
+        <button
+          type="button"
+          onClick={() => inputRef.current?.click()}
+          className="flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800/90 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-slate-500 hover:bg-slate-700"
+        >
+          <Upload className="h-3.5 w-3.5 text-emerald-400" />
+          <span>Open File</span>
+        </button>
+      </div>
+
+      {/* Camera & Viewport Controls */}
+      <div className="flex items-center gap-2 shrink-0">
+        <div className="hidden md:flex items-center rounded-md border border-slate-700 bg-slate-800/80 p-0.5 text-[11px]">
+          <button
+            type="button"
+            onClick={() => onToggleCameraMode('orbit')}
+            className={`flex items-center gap-1 rounded px-2 py-1 font-medium transition ${
+              cameraMode === 'orbit'
+                ? 'bg-emerald-500/20 text-emerald-300'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Compass className="h-3.5 w-3.5" />
+            Orbit
+          </button>
+          <button
+            type="button"
+            onClick={() => onToggleCameraMode('fly')}
+            className={`flex items-center gap-1 rounded px-2 py-1 font-medium transition ${
+              cameraMode === 'fly'
+                ? 'bg-emerald-500/20 text-emerald-300'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Move3d className="h-3.5 w-3.5" />
+            Fly
+          </button>
+        </div>
+
+        <div className="hidden lg:flex items-center gap-1 rounded-md border border-slate-800 bg-slate-950/60 p-0.5 text-[11px]">
+          {(['iso', 'north', 'south', 'east', 'west', 'top'] as CameraPreset[]).map((p) => (
+            <button
+              key={p}
+              type="button"
+              onClick={() => onSnapPreset(p)}
+              className="rounded px-2 py-1 font-medium uppercase text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+              title={`Snap view: ${p}`}
+            >
+              {p === 'iso' ? <Eye className="h-3.5 w-3.5" /> : p[0]}
+            </button>
+          ))}
+        </div>
+
+        <button
+          type="button"
+          onClick={onToggleGrid}
+          className={`flex items-center gap-1 rounded-md border px-2 py-1.5 text-xs font-medium transition ${
+            showGrid
+              ? 'border-slate-600 bg-slate-800 text-slate-200'
+              : 'border-slate-800 bg-slate-900 text-slate-500'
+          }`}
+          title="Toggle bounding grid"
+        >
+          <Grid className="h-3.5 w-3.5" />
+        </button>
+
+        <button
+          type="button"
+          disabled={!hasGrid}
+          onClick={onOpenExport}
+          className="flex items-center gap-1.5 rounded-md bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 shadow-sm transition hover:bg-emerald-400 disabled:opacity-40"
+        >
+          <Download className="h-3.5 w-3.5" />
+          <span>Export Schematic</span>
+        </button>
+      </div>
+    </header>
+  );
+}

@@ -1,0 +1,196 @@
+{
+  "version": "1.0",
+  "meta": {
+    "name": "Gothic Alchemist House",
+    "author": "MCBuild Architect",
+    "description": "Multi-story medieval timber-framed alchemist house with stone plinth, cross-gable roof, chimney, spiral stair access, and furnished workshop.",
+    "style": "medieval_gothic",
+    "mode": "aesthetic",
+    "size": [21, 21, 21],
+    "front": "south",
+    "mcDataVersion": 4189
+  },
+  "palettes": {
+    "$plinth": [
+      { "block": "cobblestone", "weight": 45 },
+      { "block": "cobbled_deepslate", "weight": 30 },
+      { "block": "mossy_cobblestone", "weight": 25 }
+    ],
+    "$stone_trim": [
+      { "block": "stone_bricks", "weight": 65 },
+      { "block": "cracked_stone_bricks", "weight": 20 },
+      { "block": "mossy_stone_bricks", "weight": 15 }
+    ],
+    "$plaster": [
+      { "block": "white_terracotta", "weight": 55 },
+      { "block": "calcite", "weight": 35 },
+      { "block": "diorite", "weight": 10 }
+    ],
+    "$roof": [
+      { "block": "deepslate_tile_stairs", "weight": 60 },
+      { "block": "deepslate_brick_stairs", "weight": 40 }
+    ],
+    "$timber": "stripped_spruce_log"
+  },
+  "components": {
+    "window_bay_south": {
+      "size": [3, 3, 2],
+      "ops": [
+        { "op": "set", "pos": [1, 1, 0], "block": "light_gray_stained_glass_pane" },
+        { "op": "set", "pos": [1, 2, 0], "block": "light_gray_stained_glass_pane" },
+        { "op": "set", "pos": [1, 0, 1], "block": "spruce_stairs[facing=north,half=top]" },
+        { "op": "set", "pos": [0, 1, 1], "block": "spruce_trapdoor[facing=east,open=true]" },
+        { "op": "set", "pos": [2, 1, 1], "block": "spruce_trapdoor[facing=west,open=true]" },
+        { "op": "set", "pos": [1, 1, 1], "block": "flower_pot" }
+      ]
+    }
+  },
+  "passes": [
+    {
+      "id": "1_foundation_and_skeleton",
+      "description": "Stone plinth, garden path, and two-story timber frame",
+      "ops": [
+        { "op": "box", "from": [3, 0, 5], "to": [15, 1, 15], "block": "$plinth" },
+        { "op": "box", "from": [7, 0, 15], "to": [11, 1, 18], "block": "$plinth" },
+        { "op": "plane", "from": [4, 1, 6], "to": [14, 1, 14], "block": "spruce_planks" },
+        { "op": "box", "from": [3, 2, 5], "to": [15, 6, 15], "block": "$timber", "mode": "frame" },
+        { "op": "box", "from": [2, 7, 4], "to": [16, 11, 16], "block": "$timber", "mode": "frame" },
+        { "op": "plane", "from": [3, 7, 5], "to": [15, 7, 15], "block": "oak_planks" },
+        { "op": "plane", "from": [8, 0, 18], "to": [10, 0, 20], "block": "$stone_trim" }
+      ]
+    },
+    {
+      "id": "2_shell_and_roofs",
+      "description": "Recessed walls, stone chimney, pointed arch entry, and cross-gable roof",
+      "ops": [
+        { "op": "box", "from": [4, 2, 6], "to": [14, 6, 14], "block": "$stone_trim", "mode": "walls" },
+        { "op": "box", "from": [3, 8, 5], "to": [15, 11, 15], "block": "$plaster", "mode": "walls" },
+        {
+          "op": "gable_roof",
+          "from": [2, 12, 4],
+          "to": [16, 12, 16],
+          "ridgeAxis": "x",
+          "pitch": "normal",
+          "overhang": 1,
+          "stairsBlock": "$roof",
+          "slabBlock": "deepslate_tile_slab",
+          "gableWallBlock": "$plaster",
+          "soffitTrimBlock": "spruce_stairs"
+        },
+        {
+          "op": "gable_roof",
+          "from": [6, 12, 12],
+          "to": [12, 12, 18],
+          "ridgeAxis": "z",
+          "pitch": "normal",
+          "overhang": 1,
+          "stairsBlock": "spruce_stairs",
+          "slabBlock": "spruce_slab",
+          "gableWallBlock": "$plaster"
+        },
+        {
+          "op": "arch",
+          "from": [8, 2, 15],
+          "to": [10, 5, 16],
+          "style": "pointed_gothic",
+          "block": "$stone_trim",
+          "trimStairs": "stone_brick_stairs",
+          "carveInterior": true
+        },
+        { "op": "box", "from": [2, 0, 8], "to": [3, 18, 10], "block": "$stone_trim" },
+        { "op": "set", "pos": [2, 19, 9], "block": "campfire" },
+        { "op": "set", "pos": [2, 20, 9], "block": "spruce_slab[type=top]" }
+      ]
+    },
+    {
+      "id": "3_facade_and_interior",
+      "description": "Doorway, recessed windows, interior staircase, alchemy station, and lighting",
+      "ops": [
+        { "op": "door", "pos": [9, 2, 14], "block": "spruce_door", "facing": "south", "hinge": "left" },
+        { "op": "set", "pos": [9, 2, 15], "block": "air" },
+        { "op": "set", "pos": [9, 3, 15], "block": "air" },
+        { "op": "place", "component": "window_bay_south", "at": [4, 3, 14], "rotate": 0 },
+        { "op": "place", "component": "window_bay_south", "at": [12, 3, 14], "rotate": 0 },
+        { "op": "place", "component": "window_bay_south", "at": [4, 8, 15], "rotate": 0 },
+        { "op": "place", "component": "window_bay_south", "at": [11, 8, 15], "rotate": 0 },
+        { "op": "place", "component": "window_bay_south", "at": [5, 8, 4], "rotate": 180 },
+        { "op": "place", "component": "window_bay_south", "at": [11, 8, 4], "rotate": 180 },
+        {
+          "op": "stairs_run",
+          "from": [12, 2, 10],
+          "direction": "north",
+          "steps": 6,
+          "width": 1,
+          "stairsBlock": "oak_stairs",
+          "supportBlock": "spruce_planks",
+          "headroomClear": 3
+        },
+        { "op": "double_chest", "leftPos": [5, 2, 7], "facing": "south" },
+        { "op": "set", "pos": [4, 2, 7], "block": "crafting_table" },
+        { "op": "set", "pos": [4, 2, 8], "block": "brewing_stand" },
+        { "op": "set", "pos": [4, 2, 9], "block": "cauldron" },
+        { "op": "set", "pos": [5, 2, 11], "block": "bookshelf" },
+        { "op": "set", "pos": [5, 3, 11], "block": "bookshelf" },
+        { "op": "bed", "footPos": [5, 8, 8], "facing": "north", "color": "purple" },
+        { "op": "set", "pos": [7, 8, 7], "block": "lectern[facing=south]" },
+        { "op": "set", "pos": [8, 5, 16], "block": "spruce_fence" },
+        { "op": "set", "pos": [10, 5, 16], "block": "spruce_fence" },
+        { "op": "set", "pos": [8, 4, 16], "block": "lantern[hanging=true]" },
+        { "op": "set", "pos": [10, 4, 16], "block": "lantern[hanging=true]" },
+        { "op": "set", "pos": [9, 6, 10], "block": "lantern[hanging=true]" },
+        { "op": "box", "from": [9, 12, 5], "to": [9, 12, 15], "block": "stripped_spruce_log[axis=z]" },
+        { "op": "set", "pos": [9, 11, 10], "block": "lantern[hanging=true]" },
+        {
+          "op": "sign",
+          "pos": [7, 3, 15],
+          "block": "spruce_sign",
+          "facing": "south",
+          "lines": ["Alchemist", "Apothecary", "& Brews", ""]
+        }
+      ]
+    },
+    {
+      "id": "4_landscaping_and_weathering",
+      "description": "Corner garden tree, cobblestone weathering, and flower borders",
+      "ops": [
+        {
+          "op": "bezier_tube",
+          "points": [[18, 0, 17], [18, 4, 17], [17, 7, 16]],
+          "radiusStart": 0.8,
+          "radiusEnd": 0.4,
+          "block": "spruce_log"
+        },
+        {
+          "op": "dome",
+          "center": [17, 7, 16],
+          "radius": [3, 3, 3],
+          "hemisphere": "full",
+          "block": [
+            { "block": "spruce_leaves[persistent=true]", "weight": 70 },
+            { "block": "azalea_leaves[persistent=true]", "weight": 30 }
+          ],
+          "mask": "only_air"
+        },
+        {
+          "op": "plane",
+          "from": [0, 0, 16],
+          "to": [6, 0, 20],
+          "block": "grass_block",
+          "mask": "only_air"
+        },
+        {
+          "op": "scatter",
+          "from": [0, 1, 16],
+          "to": [6, 1, 20],
+          "onTopOf": ["grass_block"],
+          "block": [
+            { "block": "short_grass", "weight": 60 },
+            { "block": "poppy", "weight": 20 },
+            { "block": "cornflower", "weight": 20 }
+          ],
+          "density": 0.35
+        }
+      ]
+    }
+  ]
+}
