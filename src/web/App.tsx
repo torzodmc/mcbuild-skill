@@ -180,13 +180,94 @@ export function App() {
     [compileJsonText]
   );
 
+  const loadBinarySchematicBuffer = useCallback(
+    (
+      buf: Uint8Array,
+      filename: string,
+      kind: 'litematic' | 'schem' | 'nbt',
+      resBundle: DeepslateResourcesBundle
+    ) => {
+      let imported: {
+        grid: VoxelGrid;
+        meta: { name: string; author: string; description: string };
+      };
+      if (kind === 'litematic') {
+        imported = importLitematic(buf, resBundle.registry);
+      } else if (kind === 'schem') {
+        imported = importSpongeSchem(buf, resBundle.registry);
+      } else {
+        imported = importVanillaStructure(buf, resBundle.registry);
+      }
+
+      const issues = runLinters(imported.grid, resBundle.registry);
+      const materials = imported.grid.computeBillOfMaterials();
+      const stats: BuildStats = {
+        size: [...imported.grid.size],
+        volume: imported.grid.volume,
+        nonAirBlocks: imported.grid.countNonAir(),
+        uniqueStates: imported.grid.palette.length,
+        tileEntitiesCount: imported.grid.tileEntities.size,
+        errorCount: issues.filter((i) => i.severity === 'error').length,
+        warningCount: issues.filter((i) => i.severity === 'warning').length,
+        materials,
+      };
+      setCompiled(null);
+      setCompileError(null);
+      setSelectedSampleId('custom');
+      setImportedGrid({
+        grid: imported.grid,
+        name: imported.meta.name || filename,
+        author: imported.meta.author || 'Imported',
+        description: imported.meta.description || `Imported from ${filename}`,
+        stats,
+        issues,
+      });
+      setSingleLayerMode(false);
+      setYRange([0, Math.max(0, imported.grid.size[1] - 1)]);
+      setBuildSeq((s) => s + 1);
+    },
+    []
+  );
+
   useEffect(() => {
     let cancelled = false;
     loadDeepslateResources()
-      .then((resBundle) => {
+      .then(async (resBundle) => {
         if (cancelled) return;
         setBundle(resBundle);
-        loadSample(SHOWCASE_SAMPLES[0], resBundle);
+
+        let loadedAutoload = false;
+        try {
+          const metaResp = await fetch('/__mcbuild_autoload_meta', { cache: 'no-store' });
+          if (metaResp.ok) {
+            const meta = (await metaResp.json()) as {
+              hasFile: boolean;
+              filename: string | null;
+              kind: 'json' | 'litematic' | 'schem' | 'nbt' | null;
+            };
+            if (meta.hasFile && meta.filename && meta.kind) {
+              const fileResp = await fetch('/__mcbuild_autoload_file', { cache: 'no-store' });
+              if (fileResp.ok && !cancelled) {
+                if (meta.kind === 'json') {
+                  const text = await fileResp.text();
+                  setSelectedSampleId('custom');
+                  setJsonSource(text);
+                  compileJsonText(text, resBundle);
+                } else {
+                  const buf = new Uint8Array(await fileResp.arrayBuffer());
+                  loadBinarySchematicBuffer(buf, meta.filename, meta.kind, resBundle);
+                }
+                loadedAutoload = true;
+              }
+            }
+          }
+        } catch {
+          // Standard static hosting without CLI autoload server
+        }
+
+        if (!cancelled && !loadedAutoload) {
+          loadSample(SHOWCASE_SAMPLES[0], resBundle);
+        }
       })
       .catch((err) => {
         if (cancelled) return;
@@ -210,43 +291,17 @@ export function App() {
       }
 
       const buf = new Uint8Array(await file.arrayBuffer());
-      let imported: { grid: VoxelGrid; meta: { name: string; author: string; description: string } };
-      if (lower.endsWith('.litematic')) {
-        imported = importLitematic(buf, bundle.registry);
-      } else if (lower.endsWith('.schem')) {
-        imported = importSpongeSchem(buf, bundle.registry);
-      } else if (lower.endsWith('.nbt')) {
-        imported = importVanillaStructure(buf, bundle.registry);
-      } else {
+      const kind = lower.endsWith('.litematic')
+        ? 'litematic'
+        : lower.endsWith('.schem')
+          ? 'schem'
+          : lower.endsWith('.nbt')
+            ? 'nbt'
+            : null;
+      if (!kind) {
         throw new Error(`Unsupported file extension: ${file.name}`);
       }
-
-      const issues = runLinters(imported.grid, bundle.registry);
-      const materials = imported.grid.computeBillOfMaterials();
-      const stats: BuildStats = {
-        size: [...imported.grid.size],
-        volume: imported.grid.volume,
-        nonAirBlocks: imported.grid.countNonAir(),
-        uniqueStates: imported.grid.palette.length,
-        tileEntitiesCount: imported.grid.tileEntities.size,
-        errorCount: issues.filter((i) => i.severity === 'error').length,
-        warningCount: issues.filter((i) => i.severity === 'warning').length,
-        materials,
-      };
-      setCompiled(null);
-      setCompileError(null);
-      setSelectedSampleId('custom');
-      setImportedGrid({
-        grid: imported.grid,
-        name: imported.meta.name || file.name,
-        author: imported.meta.author || 'Imported',
-        description: imported.meta.description || `Imported from ${file.name}`,
-        stats,
-        issues,
-      });
-      setSingleLayerMode(false);
-      setYRange([0, Math.max(0, imported.grid.size[1] - 1)]);
-      setBuildSeq((s) => s + 1);
+      loadBinarySchematicBuffer(buf, file.name, kind, bundle);
     } catch (err) {
       setCompileError(err instanceof Error ? err.message : String(err));
     }

@@ -1,52 +1,78 @@
-# MCBuild Studio — AI Minecraft Build Generator & 3D Litematica Engine
+# MCBuild Skill — AI Minecraft Build Generator & Built-in 3D Litematica Studio
 
-An end-to-end AI Minecraft architecture & redstone engineering suite consisting of:
-1. **The AI Architect Skill** ([SKILL.md](skills/minecraft-architect/SKILL.md) for coding agents, plus [PROMPT_STANDALONE.md](skills/minecraft-architect/PROMPT_STANDALONE.md) for any web chatbot) that designs buildings, organic sculptures, and working redstone farms as compact parametric `.mcbuild.json` blueprints.
-2. **Deterministic Compiler, Auto-State Solver & Physics/Redstone Linter** (`src/core/`) shared across both the CLI inspector (`npm run mcbuild`) and the browser UI.
-3. **Browser 3D Schematic Studio** (`src/web/`) using **Misode `deepslate` + vanilla 1.21.4 block models/textures** with Orbit & WASD Fly cameras, Y-layer slicing, Build Pass scrubbing, live blueprint editing, survival Bill of Materials (stacks & shulker boxes), and 1-click export to **`.litematic`**, **`.schem`**, and **`.nbt`**.
+An AI-first Minecraft architecture and redstone engineering skill with a **built-in 3D WebGL Viewer** (`deepslate` + vanilla 1.21.4 textures), **physics & redstone linter**, and **1-click `.litematic` / `.schem` / `.nbt` exporter**.
 
 ---
 
-## Quick Start
+## Which File Should You Use?
 
+| File | Intended Environment | How It Works |
+| :--- | :--- | :--- |
+| **[SKILL.md](SKILL.md)** | **Antigravity (`/mcbuild`), Claude Code, Cursor, Codex** | Full agentic skill with the **5-cycle iterative build & ASCII inspection loop**. After building `.mcbuild.json`, the agent automatically runs `launcher` to drop a **`view_<build>.bat`** file right into your working folder — just double-click it to open your build directly in 3D and export `.litematic`! |
+| **[PROMPT_STANDALONE.md](PROMPT_STANDALONE.md)** | **Standalone Web Chatbots (ChatGPT, Gemini, Claude web)** | Copy-paste system prompt for environments **without** a terminal, CLI, or `.bat` generator. Paste the JSON output into MCBuild Studio's **Blueprint** tab (or drag-and-drop the `.json` file). |
+
+---
+
+## Quick Setup (Windows / Antigravity)
+
+### 1. Clone & Install the `/mcbuild` Antigravity Skill
+```bash
+git clone https://github.com/torzodmc/mcbuild-skill.git
+cd mcbuild-skill
+```
+Then simply double-click **`Install-Antigravity-Skill.bat`** (or run):
 ```bash
 npm install
-npm run fetch-assets   # Downloads & caches Minecraft 1.21.4 block models/atlas into public/mcmeta/
-npm run dev            # Opens Browser 3D Schematic Studio (http://localhost:5173)
+npm run install:skill
 ```
+This builds the standalone CLI (`scripts/mcbuild.mjs`), compiles the Browser 3D Studio (`dist/`), and installs a **self-contained `/mcbuild` skill** into `%USERPROFILE%\.gemini\config\skills\mcbuild\`.
+
+Start a new Antigravity chat in **any folder** and type:
+```text
+/mcbuild build me a cozy medieval blacksmith cottage with a working anvil forge
+```
+or:
+```text
+/mcbuild design a 16-slice overflow-proof automatic item sorter
+```
+When the AI finishes verifying the build, it creates a **`view_<name>.bat`** right next to the generated `.mcbuild.json`. **Double-click `view_<name>.bat`** and your browser automatically opens straight to your 3D build with:
+- Orbit & WASD Free-Fly cameras
+- Y-layer slicer & Build Pass progression scrubber
+- Physics & Redstone diagnostics
+- Survival shopping list (items, stacks of 64, shulker boxes)
+- 1-click **Export Schematic** (`.litematic`, `.schem`, `.nbt`)
 
 ---
 
-## Using the AI Architect
+## Launch the 3D Studio Directly Anytime
 
-### Option A — Agentic 5-Cycle Mode (Recommended for Complex Builds & Farms)
-Load [skills/minecraft-architect/SKILL.md](skills/minecraft-architect/SKILL.md) in your AI agent. The agent writes a `.mcbuild.json` blueprint iteratively across 5 cycles, inspects ASCII cross-sections and physics/redstone diagnostics after each stage:
-
+Double-click **[Launch-MCBuild-Studio.bat](Launch-MCBuild-Studio.bat)** (bootstraps automatically on first run if needed), or run:
 ```bash
-npm run mcbuild -- inspect my-build.mcbuild.json --slice-y 0,2,5 --elevation
-npm run mcbuild -- blocks copper                  # Query exact 1.21.4 block IDs & states
-npm run mcbuild -- export my-build.mcbuild.json -o my-build.litematic
+npm run dev
 ```
 
-### Option B — Standalone Web Chatbot Mode (No CLI Required)
-1. Paste [skills/minecraft-architect/PROMPT_STANDALONE.md](skills/minecraft-architect/PROMPT_STANDALONE.md) into any LLM chat.
-2. Describe any build or farm you want.
-3. Copy the generated `.mcbuild.json` into the **Blueprint** tab inside the Browser 3D Studio (or drag-and-drop the `.json` file onto the window).
-4. Inspect in 3D, scrub Y-layers, and click **Export Schematic → `.litematic`**.
+You can also view any `.mcbuild.json`, `.litematic`, `.schem`, or `.nbt` file from the command line:
+```bash
+node scripts/mcbuild.mjs view path/to/build.mcbuild.json
+node scripts/mcbuild.mjs launcher path/to/build.mcbuild.json
+node scripts/mcbuild.mjs inspect path/to/build.mcbuild.json --elevation
+node scripts/mcbuild.mjs blocks copper
+node scripts/mcbuild.mjs export path/to/build.mcbuild.json -o out.litematic
+```
 
 ---
 
-## Using Exported Schematics in Minecraft
+## Loading Exported Files in Minecraft
 
-- **Litematica (`.litematic`):** Copy the downloaded file into `.minecraft/schematics/`, press `M` in-game → **Load Schematics**.
+- **Litematica (`.litematic`):** Copy into `.minecraft/schematics/`, press `M` in-game → **Load Schematics**.
 - **WorldEdit / Axiom (`.schem`):** Copy into `.minecraft/config/worldedit/schematics/` and run `//schem load <name>` → `//paste`.
 - **Vanilla Structure Block (`.nbt`):** Copy into `saves/<world>/generated/minecraft/structures/`.
 
 ---
 
-## Testing & Verification
+## Tests
 
 ```bash
-npm test       # Runs unit, redstone orientation, linter, binary .litematic round-trip & E2E sample tests
-npm run build  # Typechecks & bundles production Studio into dist/
+npm test
+npm run build:skill
 ```
