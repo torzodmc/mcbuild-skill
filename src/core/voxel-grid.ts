@@ -1,0 +1,263 @@
+import type {
+  BlockMask,
+  CanonicalBlockState,
+  MaterialEntry,
+  TileEntityData,
+  Vec3,
+} from '../types.ts';
+import { blockToSurvivalItem } from './registry/aliases.ts';
+import { formatBlockState, sortProperties } from './registry/block-registry.ts';
+
+export const AIR_STATE: CanonicalBlockState = {
+  name: 'minecraft:air',
+  properties: {},
+};
+
+export function isAirName(name: string): boolean {
+  return name === 'minecraft:air' || name === 'minecraft:cave_air' || name === 'minecraft:void_air';
+}
+
+export class VoxelGrid {
+  readonly size: Vec3;
+  readonly data: Uint16Array;
+  readonly palette: CanonicalBlockState[];
+  private readonly paletteIndex: Map<string, number>;
+  readonly tileEntities: Map<number, TileEntityData>;
+
+  constructor(size: Vec3) {
+    const sx = Math.max(1, Math.floor(size[0]));
+    const sy = Math.max(1, Math.floor(size[1]));
+    const sz = Math.max(1, Math.floor(size[2]));
+    this.size = [sx, sy, sz];
+    this.data = new Uint16Array(sx * sy * sz);
+    this.palette = [AIR_STATE];
+    this.paletteIndex = new Map([[formatBlockState(AIR_STATE), 0]]);
+    this.tileEntities = new Map();
+  }
+
+  get volume(): number {
+    return this.size[0] * this.size[1] * this.size[2];
+  }
+
+  inBounds(x: number, y: number, z: number): boolean {
+    return (
+      x >= 0 &&
+      y >= 0 &&
+      z >= 0 &&
+      x < this.size[0] &&
+      y < this.size[1] &&
+      z < this.size[2]
+    );
+  }
+
+  index(x: number, y: number, z: number): number {
+    return x + z * this.size[0] + y * this.size[0] * this.size[2];
+  }
+
+  coordsFromIndex(idx: number): Vec3 {
+    const sx = this.size[0];
+    const sz = this.size[2];
+    const layerSize = sx * sz;
+    const y = Math.floor(idx / layerSize);
+    const rem = idx % layerSize;
+    const z = Math.floor(rem / sx);
+    const x = rem % sx;
+    return [x, y, z];
+  }
+
+  private getOrAddPaletteIndex(state: CanonicalBlockState): number {
+    if (isAirName(state.name) && state.name === 'minecraft:air') {
+      return 0;
+    }
+    const normalized: CanonicalBlockState = {
+      name: state.name,
+      properties: sortProperties(state.properties),
+    };
+    const key = formatBlockState(normalized);
+    const existing = this.paletteIndex.get(key);
+    if (existing !== undefined) return existing;
+    const idx = this.palette.length;
+    this.palette.push(normalized);
+    this.paletteIndex.set(key, idx);
+    return idx;
+  }
+
+  private matchesMask(current: CanonicalBlockState, mask?: BlockMask): boolean {
+    if (!mask || mask === 'replace_all') return true;
+    if (mask === 'only_air') return isAirName(current.name);
+    if (mask === 'only_solid') return !isAirName(current.name);
+    if (typeof mask === 'object' && Array.isArray(mask.only)) {
+      return mask.only.some(
+        (m) => m === current.name || `minecraft:${m}` === current.name
+      );
+    }
+    return true;
+  }
+
+  /**
+   * Sets a voxel at integer coordinates. Returns true if inside bounds and written,
+   * false if skipped by mask or out of bounds.
+   */
+  set(
+    x: number,
+    y: number,
+    z: number,
+    state: CanonicalBlockState,
+    mask?: BlockMask
+  ): boolean {
+    const ix = Math.round(x);
+    const iy = Math.round(y);
+    const iz = Math.round(z);
+    if (!this.inBounds(ix, iy, iz)) return false;
+
+    const idx = this.index(ix, iy, iz);
+    if (mask && mask !== 'replace_all') {
+      const current = this.palette[this.data[idx]];
+      if (!this.matchesMask(current, mask)) return false;
+    }
+
+    const pIdx = this.getOrAddPaletteIndex(state);
+    this.data[idx] = pIdx;
+
+    // Drop stale tile entity if block was replaced by air or a different block type
+    const existingTe = this.tileEntities.get(idx);
+    if (existingTe && isAirName(state.name)) {
+      this.tileEntities.delete(idx);
+    }
+    return true;
+  }
+
+  getPaletteIndex(x: number, y: number, z: number): number {
+    const ix = Math.round(x);
+    const iy = Math.round(y);
+    const iz = Math.round(z);
+    if (!this.inBounds(ix, iy, iz)) return 0;
+    return this.data[this.index(ix, iy, iz)];
+  }
+
+  get(x: number, y: number, z: number): CanonicalBlockState {
+    const pIdx = this.getPaletteIndex(x, y, z);
+    return this.palette[pIdx] ?? AIR_STATE;
+  }
+
+  getName(x: number, y: number, z: number): string {
+    return this.get(x, y, z).name;
+  }
+
+  isAir(x: number, y: number, z: number): boolean {
+    return isAirName(this.getName(x, y, z));
+  }
+
+  setTileEntity(pos: Vec3, data: Omit<TileEntityData, 'pos'>): void {
+    const ix = Math.round(pos[0]);
+    const iy = Math.round(pos[1]);
+    const iz = Math.round(pos[2]);
+    if (!this.inBounds(ix, iy, iz)) return;
+    const idx = this.index(ix, iy, iz);
+    this.tileEntities.set(idx, {
+      ...data,
+      pos: [ix, iy, iz],
+    });
+  }
+
+  getTileEntity(x: number, y: number, z: number): TileEntityData | undefined {
+    if (!this.inBounds(x, y, z)) return undefined;
+    return this.tileEntities.get(this.index(x, y, z));
+  }
+
+  countNonAir(): number {
+    let count = 0;
+    for (let i = 0; i < this.data.length; i++) {
+      if (this.data[i] !== 0 && !isAirName(this.palette[this.data[i]].name)) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  forEachNonAir(
+    cb: (x: number, y: number, z: number, state: CanonicalBlockState, idx: number) => void
+  ): void {
+    const sx = this.size[0];
+    const sy = this.size[1];
+    const sz = this.size[2];
+    let idx = 0;
+    for (let y = 0; y < sy; y++) {
+      for (let z = 0; z < sz; z++) {
+        for (let x = 0; x < sx; x++) {
+          const pIdx = this.data[idx];
+          if (pIdx !== 0) {
+            const state = this.palette[pIdx];
+            if (!isAirName(state.name)) {
+              cb(x, y, z, state, idx);
+            }
+          }
+          idx++;
+        }
+      }
+    }
+  }
+
+  /**
+   * Computes a survival-accurate Bill of Materials, collapsing double slabs (2 items),
+   * upper/lower door halves (1 item), bed head/foot (1 item), and wall variants.
+   */
+  computeBillOfMaterials(): MaterialEntry[] {
+    const counts = new Map<string, { block: string; count: number }>();
+
+    for (let i = 0; i < this.data.length; i++) {
+      const pIdx = this.data[i];
+      if (pIdx === 0) continue;
+      const state = this.palette[pIdx];
+      const itemSpec = blockToSurvivalItem(state);
+      if (!itemSpec) continue;
+
+      const cur = counts.get(itemSpec.item);
+      if (cur) {
+        cur.count += itemSpec.count;
+      } else {
+        counts.set(itemSpec.item, { block: state.name, count: itemSpec.count });
+      }
+    }
+
+    const entries: MaterialEntry[] = [];
+    for (const [item, info] of counts.entries()) {
+      entries.push({
+        block: info.block,
+        item,
+        count: info.count,
+        stacks: Math.floor(info.count / 64),
+        remainder: info.count % 64,
+        shulkers: Number((info.count / 1728).toFixed(2)),
+      });
+    }
+
+    entries.sort((a, b) => b.count - a.count || a.item.localeCompare(b.item));
+    return entries;
+  }
+
+  clone(): VoxelGrid {
+    const copy = new VoxelGrid(this.size);
+    copy.data.set(this.data);
+    copy.palette.length = 0;
+    copy.paletteIndex.clear();
+    for (let i = 0; i < this.palette.length; i++) {
+      const clonedState: CanonicalBlockState = {
+        name: this.palette[i].name,
+        properties: { ...this.palette[i].properties },
+      };
+      copy.palette.push(clonedState);
+      copy.paletteIndex.set(formatBlockState(clonedState), i);
+    }
+    for (const [idx, te] of this.tileEntities.entries()) {
+      copy.tileEntities.set(idx, {
+        ...te,
+        pos: [...te.pos] as Vec3,
+        signLines: te.signLines ? [...te.signLines] : undefined,
+        items: te.items ? te.items.map((it) => ({ ...it })) : undefined,
+        extraNbt: te.extraNbt ? structuredClone(te.extraNbt) : undefined,
+      });
+    }
+    return copy;
+  }
+}
