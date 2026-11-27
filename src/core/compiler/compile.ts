@@ -1,8 +1,15 @@
-import type { BuildStats, LintIssue, RawBlocksJson } from '../types.ts';
-import type { BuildBlueprint, BuildOp } from '../schema.ts';
+import type {
+  BuildStats,
+  LintIssue,
+  RawBlocksJson,
+  ResolvedZone,
+  Vec3,
+} from '../types.ts';
+import type { BuildBlueprint, BuildOp, ResolvedOp } from '../schema.ts';
+import { evalIntExpr, evalNumExpr, resolveVec3Expr } from '../expr.ts';
 import { BlockRegistry } from '../registry/block-registry.ts';
 import { VoxelGrid } from '../voxel-grid.ts';
-import { CompileContext } from './compile-context.ts';
+import { CompileContext, normalizeBoxBounds } from './compile-context.ts';
 import {
   executeBezierTubeOp,
   executeBoxOp,
@@ -17,6 +24,7 @@ import {
 import {
   executeArchOp,
   executeBedOp,
+  executeCompoundRoofOp,
   executeDoorOp,
   executeDoubleChestOp,
   executeGableRoofOp,
@@ -32,6 +40,8 @@ import {
   executeWaterStreamOp,
 } from './ops-redstone.ts';
 import {
+  executeClearanceOp,
+  executeInZoneOp,
   executeMirrorOp,
   executePlaceOp,
   executePolarRepeatOp,
@@ -51,8 +61,17 @@ export interface CompiledBuild {
   blueprint: BuildBlueprint;
   grid: VoxelGrid;
   passSnapshots: CompiledPassSnapshot[];
+  zones: Record<string, ResolvedZone>;
   issues: LintIssue[];
   stats: BuildStats;
+}
+
+function rv(v: [number | string, number | string, number | string], ctx: CompileContext): Vec3 {
+  return resolveVec3Expr(v, ctx.vars, ctx.originOffset);
+}
+
+function ri(v: number | string, ctx: CompileContext): number {
+  return evalIntExpr(v, ctx.vars);
 }
 
 function executeSingleOp(
@@ -63,90 +82,270 @@ function executeSingleOp(
 ): void {
   switch (op.op) {
     case 'set':
-      executeSetOp(grid, op, ctx, seed);
+      executeSetOp(grid, { ...op, pos: rv(op.pos, ctx) } as ResolvedOp<typeof op>, ctx, seed);
       break;
     case 'points':
-      executePointsOp(grid, op, ctx, seed);
+      executePointsOp(
+        grid,
+        {
+          ...op,
+          entries: op.entries.map(([x, y, z, b]) => {
+            const [rx, ry, rz] = rv([x, y, z], ctx);
+            return [rx, ry, rz, b] as [number, number, number, typeof b];
+          }),
+        } as ResolvedOp<typeof op>,
+        ctx,
+        seed
+      );
       break;
     case 'box':
-      executeBoxOp(grid, op, ctx, seed);
+      executeBoxOp(
+        grid,
+        { ...op, from: rv(op.from, ctx), to: rv(op.to, ctx) } as ResolvedOp<typeof op>,
+        ctx,
+        seed
+      );
       break;
     case 'plane':
-      executePlaneOp(grid, op, ctx, seed);
+      executePlaneOp(
+        grid,
+        { ...op, from: rv(op.from, ctx), to: rv(op.to, ctx) } as ResolvedOp<typeof op>,
+        ctx,
+        seed
+      );
       break;
     case 'line':
-      executeLineOp(grid, op, ctx, seed);
+      executeLineOp(
+        grid,
+        { ...op, from: rv(op.from, ctx), to: rv(op.to, ctx) } as ResolvedOp<typeof op>,
+        ctx,
+        seed
+      );
       break;
     case 'cylinder':
-      executeCylinderOp(grid, op, ctx, seed);
+      executeCylinderOp(
+        grid,
+        {
+          ...op,
+          center: rv(op.center, ctx),
+          height: ri(op.height, ctx),
+        } as ResolvedOp<typeof op>,
+        ctx,
+        seed
+      );
       break;
     case 'sphere':
     case 'dome':
-      executeSphereOrDomeOp(grid, op, ctx, seed);
+      executeSphereOrDomeOp(
+        grid,
+        { ...op, center: rv(op.center, ctx) } as ResolvedOp<typeof op>,
+        ctx,
+        seed
+      );
       break;
     case 'cone':
     case 'pyramid':
-      executeConeOrPyramidOp(grid, op, ctx, seed);
+      executeConeOrPyramidOp(
+        grid,
+        {
+          ...op,
+          baseCenter: rv(op.baseCenter, ctx),
+          height: ri(op.height, ctx),
+        } as ResolvedOp<typeof op>,
+        ctx,
+        seed
+      );
       break;
     case 'bezier_tube':
-      executeBezierTubeOp(grid, op, ctx, seed);
+      executeBezierTubeOp(
+        grid,
+        { ...op, points: op.points.map((p) => rv(p, ctx)) } as ResolvedOp<typeof op>,
+        ctx,
+        seed
+      );
       break;
     case 'gable_roof':
-      executeGableRoofOp(grid, op, ctx, seed);
+      executeGableRoofOp(
+        grid,
+        { ...op, from: rv(op.from, ctx), to: rv(op.to, ctx) } as ResolvedOp<typeof op>,
+        ctx,
+        seed
+      );
       break;
     case 'hip_roof':
-      executeHipRoofOp(grid, op, ctx, seed);
+      executeHipRoofOp(
+        grid,
+        { ...op, from: rv(op.from, ctx), to: rv(op.to, ctx) } as ResolvedOp<typeof op>,
+        ctx,
+        seed
+      );
+      break;
+    case 'compound_roof':
+      executeCompoundRoofOp(
+        grid,
+        {
+          ...op,
+          sections: op.sections.map((sec) => ({
+            ...sec,
+            from: rv(sec.from, ctx),
+            to: rv(sec.to, ctx),
+          })),
+        } as ResolvedOp<typeof op>,
+        ctx,
+        seed
+      );
       break;
     case 'arch':
-      executeArchOp(grid, op, ctx, seed);
+      executeArchOp(
+        grid,
+        { ...op, from: rv(op.from, ctx), to: rv(op.to, ctx) } as ResolvedOp<typeof op>,
+        ctx,
+        seed
+      );
       break;
     case 'stairs_run':
-      executeStairsRunOp(grid, op, ctx, seed);
+      executeStairsRunOp(
+        grid,
+        {
+          ...op,
+          from: rv(op.from, ctx),
+          steps: ri(op.steps, ctx),
+        } as ResolvedOp<typeof op>,
+        ctx,
+        seed
+      );
       break;
     case 'spiral_stairs':
-      executeSpiralStairsOp(grid, op, ctx, seed);
+      executeSpiralStairsOp(
+        grid,
+        {
+          ...op,
+          center: rv(op.center, ctx),
+          height: ri(op.height, ctx),
+        } as ResolvedOp<typeof op>,
+        ctx,
+        seed
+      );
       break;
     case 'door':
-      executeDoorOp(grid, op, ctx, seed);
+      executeDoorOp(grid, { ...op, pos: rv(op.pos, ctx) } as ResolvedOp<typeof op>, ctx, seed);
       break;
     case 'bed':
-      executeBedOp(grid, op, ctx, seed);
+      executeBedOp(
+        grid,
+        { ...op, footPos: rv(op.footPos, ctx) } as ResolvedOp<typeof op>,
+        ctx,
+        seed
+      );
       break;
     case 'double_chest':
-      executeDoubleChestOp(grid, op, ctx, seed);
+      executeDoubleChestOp(
+        grid,
+        { ...op, leftPos: rv(op.leftPos, ctx) } as ResolvedOp<typeof op>,
+        ctx,
+        seed
+      );
       break;
     case 'sign':
-      executeSignOp(grid, op, ctx, seed);
+      executeSignOp(grid, { ...op, pos: rv(op.pos, ctx) } as ResolvedOp<typeof op>, ctx, seed);
       break;
     case 'container':
-      executeContainerOp(grid, op, ctx, seed);
+      executeContainerOp(
+        grid,
+        { ...op, pos: rv(op.pos, ctx) } as ResolvedOp<typeof op>,
+        ctx,
+        seed
+      );
       break;
     case 'redstone_component':
-      executeRedstoneComponentOp(grid, op, ctx, seed);
+      executeRedstoneComponentOp(
+        grid,
+        { ...op, pos: rv(op.pos, ctx) } as ResolvedOp<typeof op>,
+        ctx,
+        seed
+      );
       break;
     case 'hopper_chain':
-      executeHopperChainOp(grid, op, ctx, seed);
+      executeHopperChainOp(
+        grid,
+        {
+          ...op,
+          path: op.path.map((p) => rv(p, ctx)),
+          into: rv(op.into, ctx),
+        } as ResolvedOp<typeof op>,
+        ctx,
+        seed
+      );
       break;
     case 'water_stream':
-      executeWaterStreamOp(grid, op, ctx, seed);
+      executeWaterStreamOp(
+        grid,
+        { ...op, source: rv(op.source, ctx) } as ResolvedOp<typeof op>,
+        ctx,
+        seed
+      );
       break;
     case 'place':
-      executePlaceOp(grid, op, ctx, seed, executeOpList);
+      executePlaceOp(
+        grid,
+        { ...op, at: rv(op.at, ctx) } as ResolvedOp<typeof op>,
+        ctx,
+        seed,
+        executeOpList
+      );
       break;
     case 'repeat':
       executeRepeatOp(grid, op, ctx, seed, executeOpList);
       break;
+    case 'in_zone':
+      executeInZoneOp(grid, op, ctx, seed, executeOpList);
+      break;
     case 'polar_repeat':
-      executePolarRepeatOp(grid, op, ctx, seed, executeOpList);
+      executePolarRepeatOp(
+        grid,
+        { ...op, center: rv(op.center, ctx) } as ResolvedOp<typeof op>,
+        ctx,
+        seed,
+        executeOpList
+      );
       break;
     case 'mirror':
-      executeMirrorOp(grid, op, ctx);
+      executeMirrorOp(
+        grid,
+        {
+          ...op,
+          box: {
+            from: rv(op.box.from, ctx),
+            to: rv(op.box.to, ctx),
+          },
+          planeCoord:
+            ri(op.planeCoord, ctx) + (op.axis === 'x' ? ctx.originOffset[0] : ctx.originOffset[2]),
+        } as ResolvedOp<typeof op>,
+        ctx
+      );
       break;
     case 'replace':
-      executeReplaceOp(grid, op, ctx, seed);
+      executeReplaceOp(
+        grid,
+        { ...op, from: rv(op.from, ctx), to: rv(op.to, ctx) } as ResolvedOp<typeof op>,
+        ctx,
+        seed
+      );
       break;
     case 'scatter':
-      executeScatterOp(grid, op, ctx, seed);
+      executeScatterOp(
+        grid,
+        { ...op, from: rv(op.from, ctx), to: rv(op.to, ctx) } as ResolvedOp<typeof op>,
+        ctx,
+        seed
+      );
+      break;
+    case 'clearance':
+      executeClearanceOp(
+        grid,
+        { ...op, from: rv(op.from, ctx), to: rv(op.to, ctx) } as ResolvedOp<typeof op>,
+        ctx
+      );
       break;
   }
 }
@@ -164,7 +363,12 @@ export function executeOpList(
   }
 }
 
-export type ExternalLinterFn = (grid: VoxelGrid, registry: BlockRegistry) => LintIssue[];
+export type ExternalLinterFn = (
+  grid: VoxelGrid,
+  registry: BlockRegistry,
+  blueprint?: BuildBlueprint,
+  zones?: Record<string, ResolvedZone>
+) => LintIssue[];
 
 export function compileBlueprint(
   blueprint: BuildBlueprint,
@@ -176,8 +380,35 @@ export function compileBlueprint(
       ? registryOrJson
       : new BlockRegistry(registryOrJson);
 
+  // Resolve top-level vars sequentially so later vars can derive from earlier vars
+  const resolvedVars: Record<string, number> = {};
+  for (const [key, rawExpr] of Object.entries(blueprint.vars ?? {})) {
+    const cleanKey = key.startsWith('$') ? key.slice(1) : key;
+    resolvedVars[cleanKey] = evalNumExpr(rawExpr, resolvedVars);
+  }
+
+  // Resolve named spatial zones using vars
+  const resolvedZones: Record<string, ResolvedZone> = {};
+  for (const [zName, zDef] of Object.entries(blueprint.zones ?? {})) {
+    const f = resolveVec3Expr(zDef.from, resolvedVars);
+    const t = resolveVec3Expr(zDef.to, resolvedVars);
+    const b = normalizeBoxBounds(f, t);
+    resolvedZones[zName] = {
+      name: zName,
+      from: [b.minX, b.minY, b.minZ],
+      to: [b.maxX, b.maxY, b.maxZ],
+      kind: zDef.kind ?? 'room',
+    };
+  }
+
   const grid = new VoxelGrid(blueprint.meta.size);
-  const ctx = new CompileContext(registry, blueprint.palettes, blueprint.components);
+  const ctx = new CompileContext(
+    registry,
+    blueprint.palettes,
+    blueprint.components,
+    resolvedVars,
+    resolvedZones
+  );
   const passSnapshots: CompiledPassSnapshot[] = [];
 
   for (let pIdx = 0; pIdx < blueprint.passes.length; pIdx++) {
@@ -198,7 +429,7 @@ export function compileBlueprint(
 
   const issues: LintIssue[] = [...ctx.warnings];
   if (extraLinter) {
-    issues.push(...extraLinter(grid, registry));
+    issues.push(...extraLinter(grid, registry, blueprint, resolvedZones));
   }
 
   const materials = grid.computeBillOfMaterials();
@@ -217,6 +448,7 @@ export function compileBlueprint(
     blueprint,
     grid,
     passSnapshots,
+    zones: resolvedZones,
     issues,
     stats,
   };

@@ -1,6 +1,7 @@
-import type { Dir6, HorizontalDir, LintIssue } from '../types.ts';
+import type { Dir6, HorizontalDir, LintIssue, Vec3 } from '../types.ts';
 import type { BlockRegistry } from '../registry/block-registry.ts';
 import { dirOffset } from '../registry/transform.ts';
+import { isFullSolidCube } from '../compiler/auto-state.ts';
 import { VoxelGrid, isAirName } from '../voxel-grid.ts';
 
 const VALID_HOPPER_TARGETS = new Set([
@@ -143,7 +144,220 @@ export function lintRedstone(grid: VoxelGrid, _registry: BlockRegistry): LintIss
         }
       }
     }
+
+    // 4. Water/lava colliding with washable redstone components
+    if (n === 'minecraft:water' || n === 'minecraft:lava') {
+      const dirs6: Vec3[] = [
+        [1, 0, 0],
+        [-1, 0, 0],
+        [0, 1, 0],
+        [0, -1, 0],
+        [0, 0, 1],
+        [0, 0, -1],
+      ];
+      for (const [dx, dy, dz] of dirs6) {
+        const nx = x + dx;
+        const ny = y + dy;
+        const nz = z + dz;
+        if (!grid.inBounds(nx, ny, nz)) continue;
+        const nbName = grid.getName(nx, ny, nz);
+        const isWashable =
+          nbName === 'minecraft:redstone_wire' ||
+          nbName === 'minecraft:repeater' ||
+          nbName === 'minecraft:comparator' ||
+          nbName === 'minecraft:redstone_torch' ||
+          nbName === 'minecraft:redstone_wall_torch' ||
+          nbName === 'minecraft:lever' ||
+          nbName.endsWith('_button') ||
+          nbName.endsWith('_pressure_plate');
+        if (isWashable) {
+          issues.push({
+            severity: 'error',
+            code: 'FLUID_REDSTONE_HAZARD',
+            pos: [nx, ny, nz],
+            block: nbName,
+            message: `${n} at [${x}, ${y}, ${z}] sits directly against fragile redstone component ${nbName} at [${nx}, ${ny}, ${nz}] and will wash it away.`,
+            suggestion: `Separate fluids from fragile redstone blocks with a solid wall or glass block.`,
+          });
+        }
+      }
+    }
   });
+
+  // 5. Redstone dust >15-block decay without repeater/source re-amplification
+  const POWER_SOURCES = new Set([
+    'minecraft:redstone_torch',
+    'minecraft:redstone_wall_torch',
+    'minecraft:redstone_block',
+    'minecraft:repeater',
+    'minecraft:comparator',
+    'minecraft:observer',
+    'minecraft:lever',
+    'minecraft:target',
+    'minecraft:daylight_detector',
+    'minecraft:trapped_chest',
+    'minecraft:tripwire_hook',
+    'minecraft:detector_rail',
+    'minecraft:lectern',
+    'minecraft:sculk_sensor',
+    'minecraft:calibrated_sculk_sensor',
+  ]);
+  const isPowerSource = (name: string) =>
+    POWER_SOURCES.has(name) || name.endsWith('_button') || name.endsWith('_pressure_plate');
+
+  const [sx, sy, sz] = grid.size;
+  const wireDist = new Int16Array(sx * sy * sz);
+  wireDist.fill(-1);
+  const wireQueue: Vec3[] = [];
+  const wireNodes: Vec3[] = [];
+
+  grid.forEachNonAir((x, y, z, state) => {
+    if (state.name !== 'minecraft:redstone_wire') return;
+    wireNodes.push([x, y, z]);
+    // Seed wires adjacent (or adjacent via powered solid block) to any power/repeater source at distance 1
+    let touchesSource = false;
+    const adjDirs: Vec3[] = [
+      [1, 0, 0],
+      [-1, 0, 0],
+      [0, 1, 0],
+      [0, -1, 0],
+      [0, 0, 1],
+      [0, 0, -1],
+    ];
+    for (const [dx, dy, dz] of adjDirs) {
+      const nx = x + dx;
+      const ny = y + dy;
+      const nz = z + dz;
+      if (!grid.inBounds(nx, ny, nz)) continue;
+      const nb = grid.get(nx, ny, nz);
+      if (isPowerSource(nb.name)) {
+        touchesSource = true;
+        break;
+      }
+      // Solid block powered orthogonally by torch/repeater/observer/lever/button/pressure plate
+      if (isFullSolidCube(nb)) {
+        for (const [bx, by, bz] of adjDirs) {
+          const px = nx + bx;
+          const py = ny + by;
+          const pz = nz + bz;
+          if (!grid.inBounds(px, py, pz)) continue;
+          if (isPowerSource(grid.getName(px, py, pz))) {
+            touchesSource = true;
+            break;
+          }
+        }
+        if (touchesSource) break;
+      }
+    }
+    if (touchesSource) {
+      wireDist[grid.index(x, y, z)] = 1;
+      wireQueue.push([x, y, z]);
+    }
+  });
+
+  // BFS along connected redstone wire paths (same y or 1-step climb/drop)
+  let wqHead = 0;
+  while (wqHead < wireQueue.length) {
+    const [x, y, z] = wireQueue[wqHead++];
+    const d = wireDist[grid.index(x, y, z)];
+    for (const dir of HORIZONTAL_DIRS) {
+      const [ox, , oz] = dirOffset(dir);
+      for (const dy of [-1, 0, 1]) {
+        const nx = x + ox;
+        const ny = y + dy;
+        const nz = z + oz;
+        if (!grid.inBounds(nx, ny, nz)) continue;
+        if (grid.getName(nx, ny, nz) !== 'minecraft:redstone_wire') continue;
+        // Same level always connects; +1/-1 connects if upper-corner space above lower wire isn't full solid blocking cut
+        const lowerY = Math.min(y, ny);
+        const lowX = dy === 1 ? x : nx;
+        const lowZ = dy === 1 ? z : nz;
+        if (dy !== 0 && isFullSolidCube(grid.get(lowX, lowerY + 1, lowZ))) continue;
+
+        const nIdx = grid.index(nx, ny, nz);
+        if (wireDist[nIdx] === -1 || d + 1 < wireDist[nIdx]) {
+          wireDist[nIdx] = d + 1;
+          wireQueue.push([nx, ny, nz]);
+        }
+      }
+    }
+  }
+
+  let overlengthWarned = false;
+  for (const [wx, wy, wz] of wireNodes) {
+    const dist = wireDist[grid.index(wx, wy, wz)];
+    if (dist > 15 && !overlengthWarned) {
+      overlengthWarned = true;
+      issues.push({
+        severity: 'warning',
+        code: 'REDSTONE_SIGNAL_OVERLENGTH',
+        pos: [wx, wy, wz],
+        block: 'minecraft:redstone_wire',
+        message: `Redstone dust at [${wx}, ${wy}, ${wz}] is ${dist} blocks from its nearest source/repeater (>15 max signal length).`,
+        suggestion: 'Insert a repeater along the wire before step 15 to boost signal back to 15.',
+      });
+    }
+  }
+
+  // 6. Hopper Loop Detector (ignoring intentional comparator-read Etho hopper clocks)
+  const hopperTargetIdx = new Map<number, { pos: Vec3; targetIdx: number }>();
+  grid.forEachNonAir((x, y, z, state) => {
+    if (state.name !== 'minecraft:hopper') return;
+    const facing = (state.properties.facing ?? 'down') as Dir6;
+    const [dx, dy, dz] = dirOffset(facing);
+    const tx = x + dx;
+    const ty = y + dy;
+    const tz = z + dz;
+    if (grid.inBounds(tx, ty, tz) && grid.getName(tx, ty, tz) === 'minecraft:hopper') {
+      hopperTargetIdx.set(grid.index(x, y, z), {
+        pos: [x, y, z],
+        targetIdx: grid.index(tx, ty, tz),
+      });
+    }
+  });
+
+  const reportedLoops = new Set<number>();
+  for (const [startIdx, info] of hopperTargetIdx) {
+    if (reportedLoops.has(startIdx)) continue;
+    const seen = new Map<number, number>();
+    let cur: number | undefined = startIdx;
+    const path: number[] = [];
+    while (cur !== undefined && !seen.has(cur)) {
+      seen.set(cur, path.length);
+      path.push(cur);
+      cur = hopperTargetIdx.get(cur)?.targetIdx;
+    }
+    if (cur !== undefined && seen.has(cur)) {
+      const cycleStart = seen.get(cur)!;
+      const cycle = path.slice(cycleStart);
+      if (cycle.length >= 2) {
+        // Whitelist intentional 2-hopper Etho clocks read by an adjacent comparator
+        const isEthoClock =
+          cycle.length === 2 &&
+          cycle.some((hIdx) => {
+            const hPos = hopperTargetIdx.get(hIdx)!.pos;
+            return HORIZONTAL_DIRS.some((d) => {
+              const [cx, , cz] = dirOffset(d);
+              return grid.inBounds(hPos[0] + cx, hPos[1], hPos[2] + cz) &&
+                grid.getName(hPos[0] + cx, hPos[1], hPos[2] + cz) === 'minecraft:comparator';
+            });
+          });
+        if (!isEthoClock) {
+          for (const nodeIdx of cycle) reportedLoops.add(nodeIdx);
+          issues.push({
+            severity: 'warning',
+            code: 'HOPPER_LOOP',
+            pos: info.pos,
+            block: 'minecraft:hopper',
+            message: `Hopper at [${info.pos.join(', ')}] forms a ${cycle.length}-hopper circular loop that traps items forever.`,
+            suggestion: 'Redirect the final hopper out to a chest, barrel, dropper, or water stream.',
+          });
+        } else {
+          for (const nodeIdx of cycle) reportedLoops.add(nodeIdx);
+        }
+      }
+    }
+  }
 
   return issues;
 }

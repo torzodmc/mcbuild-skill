@@ -86,10 +86,18 @@ export class VoxelGrid {
     if (!mask || mask === 'replace_all') return true;
     if (mask === 'only_air') return isAirName(current.name);
     if (mask === 'only_solid') return !isAirName(current.name);
-    if (typeof mask === 'object' && Array.isArray(mask.only)) {
-      return mask.only.some(
-        (m) => m === current.name || `minecraft:${m}` === current.name
-      );
+    if (typeof mask === 'object') {
+      const matchesName = (list: string[]) =>
+        list.some((raw) => {
+          const m = raw.trim().toLowerCase();
+          return m === current.name || `minecraft:${m}` === current.name;
+        });
+      if (Array.isArray(mask.only) && mask.only.length > 0 && !matchesName(mask.only)) {
+        return false;
+      }
+      if (Array.isArray(mask.except) && mask.except.length > 0 && matchesName(mask.except)) {
+        return false;
+      }
     }
     return true;
   }

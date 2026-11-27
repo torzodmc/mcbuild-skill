@@ -1,6 +1,12 @@
 import { z } from 'zod';
+import type { NumExpr, Vec3Expr } from './expr.ts';
+import type { Vec3 } from './types.ts';
 
+export const NumExprSchema = z.union([z.number(), z.string().min(1)]);
+export const IntExprSchema = z.union([z.number().int(), z.string().min(1)]);
 export const Vec3Schema = z.tuple([z.number().int(), z.number().int(), z.number().int()]);
+export const Vec3ExprSchema = z.tuple([IntExprSchema, IntExprSchema, IntExprSchema]);
+
 export const HorizontalDirSchema = z.enum(['north', 'south', 'east', 'west']);
 export const Dir6Schema = z.enum(['north', 'south', 'east', 'west', 'up', 'down']);
 export const AxisSchema = z.enum(['x', 'y', 'z']);
@@ -9,7 +15,14 @@ export const MirrorAxisSchema = z.enum(['none', 'x', 'z']);
 
 export const BlockMaskSchema = z.union([
   z.enum(['replace_all', 'only_air', 'only_solid']),
-  z.object({ only: z.array(z.string().min(1)).min(1) }),
+  z
+    .object({
+      only: z.array(z.string().min(1)).min(1).optional(),
+      except: z.array(z.string().min(1)).min(1).optional(),
+    })
+    .refine((v) => Boolean(v.only || v.except), {
+      message: 'Block mask object must specify at least "only" or "except"',
+    }),
 ]);
 
 export const BlockSpecSchema = z.union([
@@ -31,21 +44,21 @@ const BaseOpFields = {
 
 export const SetOpSchema = z.object({
   op: z.literal('set'),
-  pos: Vec3Schema,
+  pos: Vec3ExprSchema,
   block: BlockSpecSchema,
   ...BaseOpFields,
 });
 
 export const PointsOpSchema = z.object({
   op: z.literal('points'),
-  entries: z.array(z.tuple([z.number().int(), z.number().int(), z.number().int(), BlockSpecSchema])),
+  entries: z.array(z.tuple([IntExprSchema, IntExprSchema, IntExprSchema, BlockSpecSchema])),
   ...BaseOpFields,
 });
 
 export const BoxOpSchema = z.object({
   op: z.literal('box'),
-  from: Vec3Schema,
-  to: Vec3Schema,
+  from: Vec3ExprSchema,
+  to: Vec3ExprSchema,
   block: BlockSpecSchema,
   mode: z.enum(['solid', 'hollow', 'walls', 'frame']).default('solid'),
   wallThickness: z.number().int().min(1).default(1),
@@ -54,16 +67,16 @@ export const BoxOpSchema = z.object({
 
 export const PlaneOpSchema = z.object({
   op: z.literal('plane'),
-  from: Vec3Schema,
-  to: Vec3Schema,
+  from: Vec3ExprSchema,
+  to: Vec3ExprSchema,
   block: BlockSpecSchema,
   ...BaseOpFields,
 });
 
 export const LineOpSchema = z.object({
   op: z.literal('line'),
-  from: Vec3Schema,
-  to: Vec3Schema,
+  from: Vec3ExprSchema,
+  to: Vec3ExprSchema,
   block: BlockSpecSchema,
   radius: z.number().min(0).default(0),
   ...BaseOpFields,
@@ -71,9 +84,9 @@ export const LineOpSchema = z.object({
 
 export const CylinderOpSchema = z.object({
   op: z.literal('cylinder'),
-  center: Vec3Schema,
+  center: Vec3ExprSchema,
   radius: z.union([z.number().positive(), z.tuple([z.number().positive(), z.number().positive()])]),
-  height: z.number().int().min(1),
+  height: IntExprSchema,
   axis: AxisSchema.default('y'),
   hollow: z.boolean().default(false),
   thickness: z.number().min(0.5).default(1),
@@ -83,7 +96,7 @@ export const CylinderOpSchema = z.object({
 
 export const SphereOrDomeOpSchema = z.object({
   op: z.enum(['sphere', 'dome']),
-  center: Vec3Schema,
+  center: Vec3ExprSchema,
   radius: z.union([
     z.number().positive(),
     z.tuple([z.number().positive(), z.number().positive(), z.number().positive()]),
@@ -97,9 +110,9 @@ export const SphereOrDomeOpSchema = z.object({
 
 export const ConeOrPyramidOpSchema = z.object({
   op: z.enum(['cone', 'pyramid']),
-  baseCenter: Vec3Schema,
+  baseCenter: Vec3ExprSchema,
   radius: z.number().positive(),
-  height: z.number().int().min(1),
+  height: IntExprSchema,
   hollow: z.boolean().default(false),
   curve: z.number().positive().default(1),
   block: BlockSpecSchema,
@@ -108,7 +121,7 @@ export const ConeOrPyramidOpSchema = z.object({
 
 export const BezierTubeOpSchema = z.object({
   op: z.literal('bezier_tube'),
-  points: z.array(Vec3Schema).min(2),
+  points: z.array(Vec3ExprSchema).min(2),
   radiusStart: z.number().min(0).default(1),
   radiusEnd: z.number().min(0).default(0.5),
   block: BlockSpecSchema,
@@ -117,8 +130,8 @@ export const BezierTubeOpSchema = z.object({
 
 export const GableRoofOpSchema = z.object({
   op: z.literal('gable_roof'),
-  from: Vec3Schema,
-  to: Vec3Schema,
+  from: Vec3ExprSchema,
+  to: Vec3ExprSchema,
   ridgeAxis: z.enum(['x', 'z']),
   pitch: z.enum(['normal', 'steep', 'shallow']).default('normal'),
   overhang: z.number().int().min(0).max(3).default(1),
@@ -126,23 +139,49 @@ export const GableRoofOpSchema = z.object({
   slabBlock: BlockSpecSchema,
   gableWallBlock: BlockSpecSchema.optional(),
   soffitTrimBlock: BlockSpecSchema.optional(),
+  backingBlock: BlockSpecSchema.optional(),
+  openGables: z.array(HorizontalDirSchema).optional(),
+  watertight: z.boolean().optional(),
   ...BaseOpFields,
 });
 
 export const HipRoofOpSchema = z.object({
   op: z.literal('hip_roof'),
-  from: Vec3Schema,
-  to: Vec3Schema,
+  from: Vec3ExprSchema,
+  to: Vec3ExprSchema,
   overhang: z.number().int().min(0).max(3).default(1),
   stairsBlock: BlockSpecSchema,
   slabBlock: BlockSpecSchema,
+  backingBlock: BlockSpecSchema.optional(),
+  watertight: z.boolean().optional(),
+  ...BaseOpFields,
+});
+
+export const CompoundRoofSectionSchema = z.object({
+  from: Vec3ExprSchema,
+  to: Vec3ExprSchema,
+  style: z.enum(['gable', 'hip']).default('gable'),
+  ridgeAxis: z.enum(['x', 'z']).optional(),
+  pitch: z.enum(['normal', 'steep', 'shallow']).default('normal'),
+  overhang: z.number().int().min(0).max(3).default(1),
+  openGables: z.array(HorizontalDirSchema).optional(),
+});
+
+export const CompoundRoofOpSchema = z.object({
+  op: z.literal('compound_roof'),
+  sections: z.array(CompoundRoofSectionSchema).min(1),
+  stairsBlock: BlockSpecSchema,
+  slabBlock: BlockSpecSchema,
+  gableWallBlock: BlockSpecSchema.optional(),
+  backingBlock: BlockSpecSchema.optional(),
+  soffitTrimBlock: BlockSpecSchema.optional(),
   ...BaseOpFields,
 });
 
 export const ArchOpSchema = z.object({
   op: z.literal('arch'),
-  from: Vec3Schema,
-  to: Vec3Schema,
+  from: Vec3ExprSchema,
+  to: Vec3ExprSchema,
   style: z.enum(['round', 'pointed_gothic', 'segmental']).default('round'),
   block: BlockSpecSchema,
   trimStairs: BlockSpecSchema.optional(),
@@ -152,22 +191,31 @@ export const ArchOpSchema = z.object({
 
 export const StairsRunOpSchema = z.object({
   op: z.literal('stairs_run'),
-  from: Vec3Schema,
+  from: Vec3ExprSchema,
   direction: HorizontalDirSchema,
-  steps: z.number().int().min(1),
+  steps: IntExprSchema,
   width: z.number().int().min(1).default(1),
   stairsBlock: BlockSpecSchema,
   supportBlock: BlockSpecSchema.optional(),
   headroomClear: z.number().int().min(0).default(3),
+  landingStart: z.number().int().min(0).max(3).optional(),
+  landingEnd: z.number().int().min(0).max(3).optional(),
+  railingBlock: BlockSpecSchema.optional(),
+  protectClearance: z.boolean().optional(),
   ...BaseOpFields,
 });
 
 export const SpiralStairsOpSchema = z.object({
   op: z.literal('spiral_stairs'),
-  center: Vec3Schema,
-  height: z.number().int().min(2),
+  center: Vec3ExprSchema,
+  height: IntExprSchema,
   radius: z.number().int().min(2).max(8).default(2),
   clockwise: z.boolean().default(true),
+  stepsPerTurn: z.number().int().min(6).max(16).optional(),
+  floors: z.array(z.number().int()).optional(),
+  railingBlock: BlockSpecSchema.optional(),
+  protectClearance: z.boolean().optional(),
+  startAngle: z.number().optional(),
   pillarBlock: BlockSpecSchema,
   stairsBlock: BlockSpecSchema,
   slabBlock: BlockSpecSchema.optional(),
@@ -176,7 +224,7 @@ export const SpiralStairsOpSchema = z.object({
 
 export const DoorOpSchema = z.object({
   op: z.literal('door'),
-  pos: Vec3Schema,
+  pos: Vec3ExprSchema,
   block: z.string().min(1),
   facing: HorizontalDirSchema,
   hinge: z.enum(['left', 'right']).default('left'),
@@ -186,7 +234,7 @@ export const DoorOpSchema = z.object({
 
 export const BedOpSchema = z.object({
   op: z.literal('bed'),
-  footPos: Vec3Schema,
+  footPos: Vec3ExprSchema,
   facing: HorizontalDirSchema,
   color: z.string().default('red'),
   ...BaseOpFields,
@@ -194,7 +242,7 @@ export const BedOpSchema = z.object({
 
 export const DoubleChestOpSchema = z.object({
   op: z.literal('double_chest'),
-  leftPos: Vec3Schema,
+  leftPos: Vec3ExprSchema,
   facing: HorizontalDirSchema,
   trapped: z.boolean().default(false),
   items: z
@@ -211,7 +259,7 @@ export const DoubleChestOpSchema = z.object({
 
 export const SignOpSchema = z.object({
   op: z.literal('sign'),
-  pos: Vec3Schema,
+  pos: Vec3ExprSchema,
   block: z.string().default('oak_sign'),
   facing: HorizontalDirSchema.optional(),
   rotation: z.number().int().min(0).max(15).optional(),
@@ -221,7 +269,7 @@ export const SignOpSchema = z.object({
 
 export const ContainerOpSchema = z.object({
   op: z.literal('container'),
-  pos: Vec3Schema,
+  pos: Vec3ExprSchema,
   block: z.string().min(1),
   facing: Dir6Schema.optional(),
   items: z.array(
@@ -248,7 +296,7 @@ export const RedstoneComponentOpSchema = z.object({
     'crafter',
     'copper_bulb',
   ]),
-  pos: Vec3Schema,
+  pos: Vec3ExprSchema,
   signalDir: HorizontalDirSchema.optional(),
   delay: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]).optional(),
   locked: z.boolean().optional(),
@@ -264,14 +312,14 @@ export const RedstoneComponentOpSchema = z.object({
 
 export const HopperChainOpSchema = z.object({
   op: z.literal('hopper_chain'),
-  path: z.array(Vec3Schema).min(1),
-  into: Vec3Schema,
+  path: z.array(Vec3ExprSchema).min(1),
+  into: Vec3ExprSchema,
   ...BaseOpFields,
 });
 
 export const WaterStreamOpSchema = z.object({
   op: z.literal('water_stream'),
-  source: Vec3Schema,
+  source: Vec3ExprSchema,
   direction: HorizontalDirSchema,
   length: z.number().int().min(1).max(8).default(8),
   channelBlock: BlockSpecSchema.optional(),
@@ -281,7 +329,7 @@ export const WaterStreamOpSchema = z.object({
 export const PlaceOpSchema = z.object({
   op: z.literal('place'),
   component: z.string().min(1),
-  at: Vec3Schema,
+  at: Vec3ExprSchema,
   rotate: RotationSchema.default(0),
   mirror: MirrorAxisSchema.default('none'),
   ...BaseOpFields,
@@ -290,7 +338,7 @@ export const PlaceOpSchema = z.object({
 export const PolarRepeatOpSchema = z.object({
   op: z.literal('polar_repeat'),
   component: z.string().min(1),
-  center: Vec3Schema,
+  center: Vec3ExprSchema,
   radius: z.number().int().min(0),
   count: z.union([z.literal(4), z.literal(8)]).default(4),
   baseRotate: RotationSchema.default(0),
@@ -300,18 +348,18 @@ export const PolarRepeatOpSchema = z.object({
 export const MirrorOpSchema = z.object({
   op: z.literal('mirror'),
   box: z.object({
-    from: Vec3Schema,
-    to: Vec3Schema,
+    from: Vec3ExprSchema,
+    to: Vec3ExprSchema,
   }),
   axis: z.enum(['x', 'z']),
-  planeCoord: z.number().int(),
+  planeCoord: IntExprSchema,
   ...BaseOpFields,
 });
 
 export const ReplaceOpSchema = z.object({
   op: z.literal('replace'),
-  from: Vec3Schema,
-  to: Vec3Schema,
+  from: Vec3ExprSchema,
+  to: Vec3ExprSchema,
   target: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]),
   with: BlockSpecSchema,
   chance: z.number().min(0).max(1).default(1),
@@ -320,13 +368,45 @@ export const ReplaceOpSchema = z.object({
 
 export const ScatterOpSchema = z.object({
   op: z.literal('scatter'),
-  from: Vec3Schema,
-  to: Vec3Schema,
+  from: Vec3ExprSchema,
+  to: Vec3ExprSchema,
   onTopOf: z.array(z.string().min(1)).min(1),
   block: BlockSpecSchema,
   density: z.number().min(0).max(1).default(0.25),
   ...BaseOpFields,
 });
+
+export const ClearanceOpSchema = z.object({
+  op: z.literal('clearance'),
+  from: Vec3ExprSchema,
+  to: Vec3ExprSchema,
+  label: z.string().default('reserved_airspace'),
+  enforce: z.enum(['block', 'warn']).default('block'),
+  carve: z.boolean().default(true),
+  ...BaseOpFields,
+});
+
+export interface RepeatOp {
+  op: 'repeat';
+  count: Vec3Expr;
+  step: Vec3Expr;
+  component?: string;
+  at?: Vec3Expr;
+  rotate?: 0 | 90 | 180 | 270;
+  mirror?: 'none' | 'x' | 'z';
+  template?: BuildOp;
+  ops?: BuildOp[];
+  mask?: z.infer<typeof BlockMaskSchema>;
+  seed?: number;
+}
+
+export interface InZoneOp {
+  op: 'in_zone';
+  zone: string;
+  ops: BuildOp[];
+  mask?: z.infer<typeof BlockMaskSchema>;
+  seed?: number;
+}
 
 export type BuildOp =
   | z.infer<typeof SetOpSchema>
@@ -340,6 +420,7 @@ export type BuildOp =
   | z.infer<typeof BezierTubeOpSchema>
   | z.infer<typeof GableRoofOpSchema>
   | z.infer<typeof HipRoofOpSchema>
+  | z.infer<typeof CompoundRoofOpSchema>
   | z.infer<typeof ArchOpSchema>
   | z.infer<typeof StairsRunOpSchema>
   | z.infer<typeof SpiralStairsOpSchema>
@@ -353,35 +434,53 @@ export type BuildOp =
   | z.infer<typeof WaterStreamOpSchema>
   | z.infer<typeof PlaceOpSchema>
   | RepeatOp
+  | InZoneOp
   | z.infer<typeof PolarRepeatOpSchema>
   | z.infer<typeof MirrorOpSchema>
   | z.infer<typeof ReplaceOpSchema>
-  | z.infer<typeof ScatterOpSchema>;
+  | z.infer<typeof ScatterOpSchema>
+  | z.infer<typeof ClearanceOpSchema>;
 
-export interface RepeatOp {
-  op: 'repeat';
-  count: [number, number, number];
-  step: [number, number, number];
-  component?: string;
-  at?: [number, number, number];
-  rotate?: 0 | 90 | 180 | 270;
-  mirror?: 'none' | 'x' | 'z';
-  template?: BuildOp;
-  ops?: BuildOp[];
-  mask?: z.infer<typeof BlockMaskSchema>;
-  seed?: number;
-}
+/** Utility mapping an op schema type (with Vec3Expr/NumExpr) to concrete resolved numbers */
+export type ResolvedOp<T> = {
+  [K in keyof T]: T[K] extends Vec3Expr
+    ? Vec3
+    : T[K] extends Vec3Expr | undefined
+      ? Vec3 | undefined
+      : T[K] extends Vec3Expr[]
+        ? Vec3[]
+        : T[K] extends Array<[NumExpr, NumExpr, NumExpr, infer B]>
+          ? Array<[number, number, number, B]>
+          : K extends 'height' | 'steps' | 'planeCoord'
+            ? number
+            : K extends 'sections'
+              ? T[K] extends Array<infer S>
+                ? Array<ResolvedOp<S>>
+                : T[K]
+              : K extends 'box'
+                ? T[K] extends { from: Vec3Expr; to: Vec3Expr }
+                  ? { from: Vec3; to: Vec3 }
+                  : T[K]
+                : T[K];
+};
 
 export const RepeatOpSchema = z.object({
   op: z.literal('repeat'),
-  count: Vec3Schema,
-  step: Vec3Schema,
+  count: Vec3ExprSchema,
+  step: Vec3ExprSchema,
   component: z.string().min(1).optional(),
-  at: Vec3Schema.optional(),
+  at: Vec3ExprSchema.optional(),
   rotate: RotationSchema.optional(),
   mirror: MirrorAxisSchema.optional(),
   template: z.lazy((): z.ZodType<BuildOp, z.ZodTypeDef, unknown> => BuildOpSchema).optional(),
   ops: z.array(z.lazy((): z.ZodType<BuildOp, z.ZodTypeDef, unknown> => BuildOpSchema)).optional(),
+  ...BaseOpFields,
+});
+
+export const InZoneOpSchema = z.object({
+  op: z.literal('in_zone'),
+  zone: z.string().min(1),
+  ops: z.array(z.lazy((): z.ZodType<BuildOp, z.ZodTypeDef, unknown> => BuildOpSchema)),
   ...BaseOpFields,
 });
 
@@ -397,6 +496,7 @@ export const BuildOpSchema: z.ZodType<BuildOp, z.ZodTypeDef, unknown> = z.discri
   BezierTubeOpSchema,
   GableRoofOpSchema,
   HipRoofOpSchema,
+  CompoundRoofOpSchema,
   ArchOpSchema,
   StairsRunOpSchema,
   SpiralStairsOpSchema,
@@ -410,11 +510,19 @@ export const BuildOpSchema: z.ZodType<BuildOp, z.ZodTypeDef, unknown> = z.discri
   WaterStreamOpSchema,
   PlaceOpSchema,
   RepeatOpSchema,
+  InZoneOpSchema,
   PolarRepeatOpSchema,
   MirrorOpSchema,
   ReplaceOpSchema,
   ScatterOpSchema,
+  ClearanceOpSchema,
 ]);
+
+export const ZoneDefSchema = z.object({
+  from: Vec3ExprSchema,
+  to: Vec3ExprSchema,
+  kind: z.enum(['room', 'hallway', 'stairwell', 'farm_bay', 'exterior']).default('room'),
+});
 
 export const ComponentDefSchema = z.object({
   size: Vec3Schema,
@@ -428,7 +536,7 @@ export const BuildPassSchema = z.object({
 });
 
 export const BuildBlueprintSchema = z.object({
-  version: z.literal('1.0').default('1.0'),
+  version: z.enum(['1.0', '1.1']).default('1.0'),
   meta: z.object({
     name: z.string().min(1),
     author: z.string().default('MCBuild Architect'),
@@ -443,11 +551,14 @@ export const BuildBlueprintSchema = z.object({
     front: HorizontalDirSchema.default('south'),
     mcDataVersion: z.number().int().default(4189),
   }),
+  vars: z.record(z.string(), z.union([z.number(), z.string()])).default({}),
+  zones: z.record(z.string(), ZoneDefSchema).default({}),
   palettes: z.record(z.string(), BlockSpecSchema).default({}),
   components: z.record(z.string(), ComponentDefSchema).default({}),
   passes: z.array(BuildPassSchema).min(1),
 });
 
+export type ZoneDef = z.infer<typeof ZoneDefSchema>;
 export type ComponentDef = z.infer<typeof ComponentDefSchema>;
 export type BuildPass = z.infer<typeof BuildPassSchema>;
 export type BuildBlueprint = z.infer<typeof BuildBlueprintSchema>;

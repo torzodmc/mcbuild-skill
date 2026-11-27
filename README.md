@@ -1,6 +1,6 @@
 # MCBuild Skill — AI Minecraft Build Generator & Built-in 3D Litematica Studio
 
-An AI-first Minecraft architecture and redstone engineering skill with a **built-in 3D WebGL Viewer** (`deepslate` + vanilla 1.21.4 textures), **physics & redstone linter**, and **1-click `.litematic` / `.schem` / `.nbt` exporter**.
+An AI-first Minecraft architecture and redstone engineering skill (`v2`) with a **pure-Node 6-panel PNG renderer (`mcbuild render` / `check`)**, **spatial & redstone QA linter** (1x2 player walkability BFS, sky-leak detector, 0..15 block-light mob-spawn check, blocked windows, >15 wire decay, hopper loops), **built-in 3D WebGL Studio** (`deepslate` + vanilla 1.21.4 textures, Orbit / Fly / **First-Person Walk** modes + **Live SSE hot-reload**), and **1-click `.litematic` / `.schem` / `.nbt` import & export**.
 
 ---
 
@@ -8,8 +8,8 @@ An AI-first Minecraft architecture and redstone engineering skill with a **built
 
 | File | Intended Environment | How It Works |
 | :--- | :--- | :--- |
-| **[SKILL.md](SKILL.md)** | **Antigravity (`/mcbuild`), Claude Code, Cursor, Codex** | Full agentic skill with the **5-cycle iterative build & ASCII inspection loop**. After building `.mcbuild.json`, the agent automatically runs `launcher` to drop a **`view_<build>.bat`** file right into your working folder — just double-click it to open your build directly in 3D and export `.litematic`! |
-| **[PROMPT_STANDALONE.md](PROMPT_STANDALONE.md)** | **Standalone Web Chatbots (ChatGPT, Gemini, Claude web)** | Copy-paste system prompt for environments **without** a terminal, CLI, or `.bat` generator. Paste the JSON output into MCBuild Studio's **Blueprint** tab (or drag-and-drop the `.json` file). |
+| **[SKILL.md](SKILL.md)** | **Antigravity (`/mcbuild`), Claude Code, Cursor, Codex** | Full agentic skill using DSL `v1.1` (`vars`, `zones`, `compound_roof`, `clearance`, `mask.except`), `mcbuild check` QA + **visual PNG inspection**, and automatic `view_<build>.bat` generation with live hot-reload. |
+| **[PROMPT_STANDALONE.md](PROMPT_STANDALONE.md)** | **Standalone Web Chatbots (ChatGPT, Gemini, Claude web)** | Copy-paste system prompt for environments **without** a terminal or CLI. Paste the JSON output into MCBuild Studio's **Blueprint** tab (or drag-and-drop the `.mcbuild.json` file). |
 
 ---
 
@@ -19,13 +19,12 @@ An AI-first Minecraft architecture and redstone engineering skill with a **built
 ```bash
 git clone https://github.com/torzodmc/mcbuild-skill.git
 cd mcbuild-skill
-```
-Then simply double-click **`Install-Antigravity-Skill.bat`** (or run):
-```bash
 npm install
 npm run install:skill
 ```
-This builds the standalone CLI (`scripts/mcbuild.mjs`), compiles the Browser 3D Studio (`dist/`), and installs a **self-contained `/mcbuild` skill** into `%USERPROFILE%\.gemini\config\skills\mcbuild\`.
+Or simply double-click **`Install-Antigravity-Skill.bat`**.
+
+This compiles the Browser 3D Studio (`dist/`), bundles the standalone CLI (`scripts/mcbuild.mjs`), and installs the self-contained `/mcbuild` skill into `%USERPROFILE%\.gemini\config\skills\mcbuild\`.
 
 Start a new Antigravity chat in **any folder** and type:
 ```text
@@ -33,31 +32,32 @@ Start a new Antigravity chat in **any folder** and type:
 ```
 or:
 ```text
-/mcbuild design a 16-slice overflow-proof automatic item sorter
+/mcbuild design an 8-slice overflow-proof automatic item sorter
 ```
-When the AI finishes verifying the build, it creates a **`view_<name>.bat`** right next to the generated `.mcbuild.json`. **Double-click `view_<name>.bat`** and your browser automatically opens straight to your 3D build with:
-- Orbit & WASD Free-Fly cameras
-- Y-layer slicer & Build Pass progression scrubber
-- Physics & Redstone diagnostics
-- Survival shopping list (items, stacks of 64, shulker boxes)
-- 1-click **Export Schematic** (`.litematic`, `.schem`, `.nbt`)
+
+When the AI finishes running `check` and visually inspecting the rendered PNGs, it drops **`view_<name>.bat`** right next to the `.mcbuild.json`. **Double-click `view_<name>.bat`** to open your browser straight to the 3D Studio with:
+- **Orbit**, **Fly**, and **Walk** (1.62m eye height, 0.6x1.8 collision, stair/slab step-up) cameras
+- **Live SSE Hot-Reload** (re-compiles automatically without resetting your camera when `.mcbuild.json` updates)
+- **Y-layer slicer** & **Build Pass** progression scrubber
+- **Physics, Redstone & Spatial QA diagnostics**
+- **Survival Bill of Materials** (items, stacks of 64, shulker boxes)
+- **1-click Export Schematic** (`.litematic`, `.schem`, `.nbt`)
 
 ---
 
-## Launch the 3D Studio Directly Anytime
+## CLI Commands
 
-Double-click **[Launch-MCBuild-Studio.bat](Launch-MCBuild-Studio.bat)** (bootstraps automatically on first run if needed), or run:
 ```bash
-npm run dev
-```
-
-You can also view any `.mcbuild.json`, `.litematic`, `.schem`, or `.nbt` file from the command line:
-```bash
-node scripts/mcbuild.mjs view path/to/build.mcbuild.json
-node scripts/mcbuild.mjs launcher path/to/build.mcbuild.json
-node scripts/mcbuild.mjs inspect path/to/build.mcbuild.json --elevation
-node scripts/mcbuild.mjs blocks copper
-node scripts/mcbuild.mjs export path/to/build.mcbuild.json -o out.litematic
+node scripts/mcbuild.mjs check <file.mcbuild.json> [--no-render] [--no-launcher] [--png out.png]
+node scripts/mcbuild.mjs render <file.mcbuild.json> [-o out.png] [--views iso-se,iso-sw,iso-nw,top,cutaway-y4,section-z8]
+node scripts/mcbuild.mjs inspect <file.mcbuild.json> [--summary] [--slice-y 0,2,5] [--elevation]
+node scripts/mcbuild.mjs validate <file.mcbuild.json>
+node scripts/mcbuild.mjs materials <file.mcbuild.json|.litematic|.schem|.nbt> [--json]
+node scripts/mcbuild.mjs import <file.litematic|.schem|.nbt> [-o out.mcbuild.json]
+node scripts/mcbuild.mjs export <file.mcbuild.json> -o <out.litematic|out.schem|out.nbt> [--mc-version 1.21.4]
+node scripts/mcbuild.mjs blocks <search-query>
+node scripts/mcbuild.mjs view [file.mcbuild.json|.litematic|.schem|.nbt] [--port 4173]
+node scripts/mcbuild.mjs launcher <file.mcbuild.json|.litematic|.schem|.nbt>
 ```
 
 ---
@@ -70,9 +70,11 @@ node scripts/mcbuild.mjs export path/to/build.mcbuild.json -o out.litematic
 
 ---
 
-## Tests
+## Launch Studio Directly & Run Tests
 
+Double-click **[Launch-MCBuild-Studio.bat](Launch-MCBuild-Studio.bat)** or run:
 ```bash
+npm run dev
 npm test
 npm run build:skill
 ```

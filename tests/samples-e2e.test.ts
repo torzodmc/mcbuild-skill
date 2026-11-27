@@ -8,6 +8,7 @@ import { parseBuildBlueprint } from '../src/core/schema.ts';
 import { compileBlueprint } from '../src/core/compiler/compile.ts';
 import { lintPhysics } from '../src/core/linter/physics-linter.ts';
 import { lintRedstone } from '../src/core/linter/redstone-linter.ts';
+import { lintSpatial, lintSpatialIssues } from '../src/core/linter/spatial-linter.ts';
 import { exportLitematic, importLitematic } from '../src/core/schematic/litematic.ts';
 
 let registry: BlockRegistry;
@@ -31,12 +32,17 @@ describe('Showcase Builds E2E Verification', () => {
     it(`${relPath} compiles with 0 errors and round-trips through .litematic`, () => {
       const json = JSON.parse(readFileSync(resolve(process.cwd(), relPath), 'utf8'));
       const bp = parseBuildBlueprint(json);
-      const compiled = compileBlueprint(bp, registry, (grid, reg) => [
+      const compiled = compileBlueprint(bp, registry, (grid, reg, blueprint, zones) => [
         ...lintPhysics(grid, reg),
         ...lintRedstone(grid, reg),
+        ...lintSpatialIssues(grid, reg, blueprint, zones),
       ]);
 
       expect(compiled.issues.filter((i) => i.severity === 'error')).toEqual([]);
+      expect(compiled.issues).toEqual([]);
+      const spatial = lintSpatial(compiled.grid, registry, bp, compiled.zones);
+      expect(spatial.summary.skyLeakCount).toBe(0);
+      expect(spatial.summary.unreachableRooms).toBe(0);
       expect(compiled.stats.nonAirBlocks).toBeGreaterThan(50);
 
       const bytes = exportLitematic(compiled.grid, {

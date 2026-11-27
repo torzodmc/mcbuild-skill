@@ -113,7 +113,9 @@ export function ViewportCanvas({
         <span className="text-slate-400">
           {cameraMode === 'orbit'
             ? 'Drag: Orbit · Right-Drag: Pan · Scroll: Zoom · R: Reset'
-            : 'WASD: Fly · Space/Shift: Up/Down · Drag: Look · Scroll: Speed'}
+            : cameraMode === 'walk'
+              ? 'WASD: Walk · Space: Jump · Shift: Sprint · Drag: Look · R: Respawn'
+              : 'WASD: Fly · Space/Shift: Up/Down · Drag: Look · Scroll: Speed'}
         </span>
       </div>
 

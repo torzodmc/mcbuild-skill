@@ -11,7 +11,7 @@ import { mat4, vec3, vec4 } from 'gl-matrix';
 import type { CanonicalBlockState, Vec3 } from '../../core/types.ts';
 import { VoxelGrid, isAirName } from '../../core/voxel-grid.ts';
 
-export type CameraMode = 'orbit' | 'fly';
+export type CameraMode = 'orbit' | 'fly' | 'walk';
 export type CameraPreset = 'iso' | 'north' | 'south' | 'east' | 'west' | 'top';
 
 export interface RaycastHit {
@@ -130,15 +130,22 @@ export class ViewportController {
     this.dirtyRender = true;
   }
 
+  private walkVelY = 0;
+  private walkGrounded = false;
+
   setCameraMode(mode: CameraMode): void {
     if (this.cameraMode === mode) return;
-    if (mode === 'fly') {
-      const eye = this.getOrbitEye();
-      vec3.copy(this.flyPos, eye);
-      const dir = vec3.sub(vec3.create(), this.target, eye);
-      vec3.normalize(dir, dir);
-      this.flyPitch = Math.asin(Math.max(-0.99, Math.min(0.99, dir[1])));
-      this.flyYaw = Math.atan2(dir[0], dir[2]);
+    if (mode === 'walk') {
+      this.respawnWalk();
+    } else if (mode === 'fly') {
+      if (this.cameraMode === 'orbit') {
+        const eye = this.getOrbitEye();
+        vec3.copy(this.flyPos, eye);
+        const dir = vec3.sub(vec3.create(), this.target, eye);
+        vec3.normalize(dir, dir);
+        this.flyPitch = Math.asin(Math.max(-0.99, Math.min(0.99, dir[1])));
+        this.flyYaw = Math.atan2(dir[0], dir[2]);
+      }
     } else {
       const forward = this.getFlyForward();
       vec3.scaleAndAdd(this.target, this.flyPos, forward, Math.min(this.distance, 14));
@@ -146,6 +153,147 @@ export class ViewportController {
       this.pitch = Math.max(-1.45, Math.min(1.45, -Math.asin(Math.max(-0.99, Math.min(0.99, forward[1])))));
     }
     this.cameraMode = mode;
+    this.dirtyRender = true;
+  }
+
+  private isWalkPassable(st: { name: string; properties: Record<string, string> }): boolean {
+    const n = st.name;
+    if (isAirName(n)) return true;
+    if (n.endsWith('_door') || n.endsWith('_fence_gate')) return true;
+    if (n.endsWith('_trapdoor') && st.properties.open === 'true') return true;
+    return (
+      n === 'minecraft:torch' ||
+      n === 'minecraft:wall_torch' ||
+      n === 'minecraft:soul_torch' ||
+      n === 'minecraft:soul_wall_torch' ||
+      n === 'minecraft:redstone_torch' ||
+      n === 'minecraft:redstone_wall_torch' ||
+      n === 'minecraft:ladder' ||
+      n === 'minecraft:vine' ||
+      n === 'minecraft:redstone_wire' ||
+      n === 'minecraft:lever' ||
+      n === 'minecraft:flower_pot' ||
+      n === 'minecraft:tripwire' ||
+      n.endsWith('_sign') ||
+      n.endsWith('_wall_sign') ||
+      n.endsWith('_hanging_sign') ||
+      n.endsWith('_banner') ||
+      n.endsWith('_wall_banner') ||
+      n.endsWith('_carpet') ||
+      n.endsWith('_button') ||
+      n.endsWith('_pressure_plate') ||
+      n.endsWith('rail')
+    );
+  }
+
+  private getCollisionTopOffset(st: { name: string; properties: Record<string, string> }): number {
+    const n = st.name;
+    if (n.endsWith('_slab')) {
+      return st.properties.type === 'top' || st.properties.type === 'double' ? 1.0 : 0.5;
+    }
+    if (n.endsWith('_stairs')) {
+      return st.properties.half === 'top' ? 1.0 : 0.75;
+    }
+    if (n.endsWith('_fence') || n.endsWith('_wall')) {
+      return 1.5;
+    }
+    return 1.0;
+  }
+
+  private hasWalkClearance(px: number, feetY: number, pz: number): boolean {
+    if (!this.grid) return true;
+    if (feetY < 0) return false;
+    const [sx, sy, sz] = this.grid.size;
+    const hw = 0.26;
+    const minBx = Math.floor(px - hw);
+    const maxBx = Math.floor(px + hw);
+    const minBz = Math.floor(pz - hw);
+    const maxBz = Math.floor(pz + hw);
+    const minBy = Math.max(0, Math.floor(feetY + 0.08));
+    const maxBy = Math.min(sy - 1, Math.floor(feetY + 1.76));
+
+    for (let by = minBy; by <= maxBy; by++) {
+      for (let bz = minBz; bz <= maxBz; bz++) {
+        for (let bx = minBx; bx <= maxBx; bx++) {
+          if (bx < 0 || bx >= sx || bz < 0 || bz >= sz) continue;
+          const st = this.grid.get(bx, by, bz);
+          if (this.isWalkPassable(st)) continue;
+          const topY = by + this.getCollisionTopOffset(st);
+          if (topY > feetY + 0.08 && by < feetY + 1.76) {
+            return false;
+          }
+        }
+      }
+    }
+    return true;
+  }
+
+  private findGroundTopAt(px: number, maxTopY: number, pz: number): number {
+    if (!this.grid) return 0;
+    const [sx, sy, sz] = this.grid.size;
+    const hw = 0.26;
+    const minBx = Math.floor(px - hw);
+    const maxBx = Math.floor(px + hw);
+    const minBz = Math.floor(pz - hw);
+    const maxBz = Math.floor(pz + hw);
+    let best = 0;
+
+    const topScan = Math.min(sy - 1, Math.floor(maxTopY));
+    for (let by = topScan; by >= 0; by--) {
+      for (let bz = minBz; bz <= maxBz; bz++) {
+        for (let bx = minBx; bx <= maxBx; bx++) {
+          if (bx < 0 || bx >= sx || bz < 0 || bz >= sz) {
+            if (by === 0 && best < 1.0 && maxTopY >= 0.95) best = Math.max(best, 1.0);
+            continue;
+          }
+          const st = this.grid.get(bx, by, bz);
+          if (this.isWalkPassable(st)) continue;
+          const topY = by + this.getCollisionTopOffset(st);
+          if (topY <= maxTopY + 0.05 && topY > best) {
+            best = topY;
+          }
+        }
+      }
+      if (best > by) break;
+    }
+    return best;
+  }
+
+  respawnWalk(): void {
+    if (!this.grid) return;
+    const [sx, sy, sz] = this.grid.size;
+    let spawnDoor: { x: number; y: number; z: number; facing: string } | null = null;
+    for (let y = 0; y < sy && !spawnDoor; y++) {
+      for (let z = 0; z < sz && !spawnDoor; z++) {
+        for (let x = 0; x < sx && !spawnDoor; x++) {
+          const st = this.grid.get(x, y, z);
+          if (st.name.endsWith('_door') && st.properties.half === 'lower') {
+            spawnDoor = { x, y, z, facing: st.properties.facing ?? 'south' };
+          }
+        }
+      }
+    }
+
+    if (spawnDoor) {
+      const f = spawnDoor.facing;
+      const fx = f === 'east' ? 1 : f === 'west' ? -1 : 0;
+      const fz = f === 'south' ? 1 : f === 'north' ? -1 : 0;
+      const px = spawnDoor.x + 0.5 + fx * 2.5;
+      const pz = spawnDoor.z + 0.5 + fz * 2.5;
+      const feetY = Math.max(spawnDoor.y, this.findGroundTopAt(px, spawnDoor.y + 1.5, pz));
+      vec3.set(this.flyPos, px, feetY + 1.62, pz);
+      this.flyYaw = Math.atan2(-fx, -fz);
+      this.flyPitch = 0.04;
+    } else {
+      const px = sx * 0.5;
+      const pz = sz + 2.5;
+      const feetY = this.findGroundTopAt(px, 4, pz);
+      vec3.set(this.flyPos, px, feetY + 1.62, pz);
+      this.flyYaw = Math.PI;
+      this.flyPitch = 0.05;
+    }
+    this.walkVelY = 0;
+    this.walkGrounded = true;
     this.dirtyRender = true;
   }
 
@@ -467,7 +615,11 @@ export class ViewportController {
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     this.keysDown.add(e.code);
     if (e.code === 'KeyR') {
-      this.snapCamera('iso');
+      if (this.cameraMode === 'walk') {
+        this.respawnWalk();
+      } else {
+        this.snapCamera('iso');
+      }
     }
   };
 
@@ -525,6 +677,105 @@ export class ViewportController {
           moved = true;
         }
         if (moved) this.dirtyRender = true;
+      } else if (this.cameraMode === 'walk') {
+        const fwd = this.getFlyForward();
+        const flatFwd = vec3.normalize(vec3.create(), [fwd[0], 0, fwd[2]]);
+        const right = vec3.normalize(
+          vec3.create(),
+          vec3.cross(vec3.create(), flatFwd, [0, 1, 0])
+        );
+
+        let moveX = 0;
+        let moveZ = 0;
+        if (this.keysDown.has('KeyW')) {
+          moveX += flatFwd[0];
+          moveZ += flatFwd[2];
+        }
+        if (this.keysDown.has('KeyS')) {
+          moveX -= flatFwd[0];
+          moveZ -= flatFwd[2];
+        }
+        if (this.keysDown.has('KeyD')) {
+          moveX += right[0];
+          moveZ += right[2];
+        }
+        if (this.keysDown.has('KeyA')) {
+          moveX -= right[0];
+          moveZ -= right[2];
+        }
+
+        const moveLen = Math.hypot(moveX, moveZ);
+        let curFeetY = this.flyPos[1] - 1.62;
+        let moved = false;
+        if (moveLen > 1e-4) {
+          const sprint = this.keysDown.has('ShiftLeft') || this.keysDown.has('ShiftRight');
+          const speed = (sprint ? 7.2 : 4.4) * dt;
+          const stepX = (moveX / moveLen) * speed;
+          const stepZ = (moveZ / moveLen) * speed;
+
+          // X axis movement with <=1.0 block smooth step-up
+          const candX = this.flyPos[0] + stepX;
+          if (this.hasWalkClearance(candX, curFeetY, this.flyPos[2])) {
+            this.flyPos[0] = candX;
+            moved = true;
+          } else {
+            for (const stepUp of [0.52, 1.02]) {
+              const upTop = this.findGroundTopAt(candX, curFeetY + stepUp, this.flyPos[2]);
+              if (upTop > curFeetY && upTop <= curFeetY + 1.02 && this.hasWalkClearance(candX, upTop, this.flyPos[2])) {
+                this.flyPos[0] = candX;
+                curFeetY = upTop;
+                this.walkVelY = 0;
+                this.walkGrounded = true;
+                moved = true;
+                break;
+              }
+            }
+          }
+
+          // Z axis movement with <=1.0 block smooth step-up
+          const candZ = this.flyPos[2] + stepZ;
+          if (this.hasWalkClearance(this.flyPos[0], curFeetY, candZ)) {
+            this.flyPos[2] = candZ;
+            moved = true;
+          } else {
+            for (const stepUp of [0.52, 1.02]) {
+              const upTop = this.findGroundTopAt(this.flyPos[0], curFeetY + stepUp, candZ);
+              if (upTop > curFeetY && upTop <= curFeetY + 1.02 && this.hasWalkClearance(this.flyPos[0], upTop, candZ)) {
+                this.flyPos[2] = candZ;
+                curFeetY = upTop;
+                this.walkVelY = 0;
+                this.walkGrounded = true;
+                moved = true;
+                break;
+              }
+            }
+          }
+        }
+
+        if (this.keysDown.has('Space') && this.walkGrounded) {
+          this.walkVelY = 7.6;
+          this.walkGrounded = false;
+          moved = true;
+        }
+
+        // Apply gravity & ground clamping
+        this.walkVelY = Math.max(-24, this.walkVelY - 22 * dt);
+        const targetFeetY = curFeetY + this.walkVelY * dt;
+        const groundY = this.findGroundTopAt(this.flyPos[0], curFeetY + 0.25, this.flyPos[2]);
+        if (this.walkVelY <= 0 && targetFeetY <= groundY && this.hasWalkClearance(this.flyPos[0], groundY, this.flyPos[2])) {
+          if (Math.abs(groundY - curFeetY) > 1e-4) moved = true;
+          curFeetY = groundY;
+          this.walkVelY = 0;
+          this.walkGrounded = true;
+        } else if (this.walkVelY > 0 && !this.hasWalkClearance(this.flyPos[0], targetFeetY, this.flyPos[2])) {
+          this.walkVelY = 0;
+        } else {
+          curFeetY = Math.max(0, targetFeetY);
+          this.walkGrounded = false;
+          moved = true;
+        }
+        this.flyPos[1] = curFeetY + 1.62;
+        if (moved || !this.walkGrounded) this.dirtyRender = true;
       }
 
       if (this.dirtyRender) {

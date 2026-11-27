@@ -1,162 +1,216 @@
 import type { CanonicalBlockState } from '../types.ts';
+import type { CompiledBuild } from '../compiler/compile.ts';
+import type { SpatialLintResult } from '../linter/spatial-linter.ts';
 import { VoxelGrid, isAirName } from '../voxel-grid.ts';
 
 function pickCategorySymbol(state: CanonicalBlockState, usedSymbols: Map<string, string>): string {
-  const n = state.name;
-  if (isAirName(n)) return ' ';
-
-  const existing = usedSymbols.get(n);
-  if (existing) return existing;
-
-  let preferred = '?';
-  if (n.includes('water')) preferred = '~';
-  else if (n.includes('lava')) preferred = '!';
-  else if (n.includes('stairs')) preferred = '^';
-  else if (n.includes('slab')) preferred = '_';
-  else if (n.includes('glass') || n.includes('iron_bars')) preferred = '.';
-  else if (n.includes('log') || n.includes('wood') || n.includes('pillar')) preferred = '|';
-  else if (n.includes('planks')) preferred = '=';
-  else if (n.includes('door') || n.includes('gate') || n.includes('trapdoor')) preferred = '+';
-  else if (n.includes('torch') || n.includes('lantern') || n.includes('glowstone') || n.includes('sea_lantern')) preferred = '*';
-  else if (n.includes('redstone') || n === 'minecraft:repeater' || n === 'minecraft:comparator') preferred = 'R';
-  else if (n === 'minecraft:hopper') preferred = 'H';
-  else if (n === 'minecraft:observer' || n.includes('piston') || n === 'minecraft:dispenser' || n === 'minecraft:dropper') preferred = 'O';
-  else if (n.includes('chest') || n === 'minecraft:barrel') preferred = 'C';
-  else if (n.includes('leaves') || n.includes('grass') || n.includes('sugar_cane') || n.includes('flower') || n.includes('crop') || n === 'minecraft:wheat') preferred = ',';
-  else if (n.includes('fence') || n.includes('wall')) preferred = ':';
-  else if (n.includes('stone') || n.includes('deepslate') || n.includes('brick') || n.includes('cobble') || n.includes('terracotta') || n.includes('concrete') || n.includes('mud')) preferred = '#';
-
-  const fallbackPool = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789@$%&';
-  const assignedValues = new Set(usedSymbols.values());
-
-  let chosen = preferred;
-  if (assignedValues.has(chosen)) {
-    // Allow sharing punctuation symbols only within identical base categories? Better: pick unique char from pool so legend is 100% unambiguous!
-    chosen = '';
-    for (const ch of fallbackPool) {
-      if (!assignedValues.has(ch)) {
-        chosen = ch;
-        break;
-      }
-    }
-    if (!chosen) chosen = preferred;
+  const n = state.name.replace(/^minecraft:/, '');
+  let preferred: string[];
+  if (n.endsWith('_stairs')) preferred = ['^', 'v', '<', '>'];
+  else if (n.endsWith('_slab')) preferred = ['_', '-', '~', '='];
+  else if (n.includes('log') || n.includes('stem') || n.includes('pillar')) preferred = ['|', 'I', 'T', 'L'];
+  else if (n.includes('planks')) preferred = ['=', 'w', 'W', 'm'];
+  else if (n.includes('glass')) preferred = ['.', ':', ',', ';'];
+  else if (n.endsWith('_door') || n.endsWith('_gate')) preferred = ['D', 'd', 'G'];
+  else if (n === 'water' || n === 'bubble_column') preferred = ['~', 'u', 'U'];
+  else if (n === 'lava') preferred = ['!', 'F', 'f'];
+  else if (n.includes('torch') || n.includes('lantern') || n.includes('glow') || n.includes('lamp')) {
+    preferred = ['*', '+', 'o'];
+  } else if (n === 'chest' || n === 'trapped_chest' || n === 'barrel' || n === 'hopper') {
+    preferred = ['C', 'B', 'H'];
+  } else if (n.includes('redstone') || n === 'repeater' || n === 'comparator' || n === 'observer') {
+    preferred = ['r', 'R', 'x', 'X'];
+  } else if (n.includes('piston')) preferred = ['P', 'p'];
+  else if (n.includes('stone') || n.includes('deepslate') || n.includes('brick')) {
+    preferred = ['#', '%', '@', 'S', 's', '&'];
+  } else if (n.includes('terracotta') || n.includes('concrete') || n.includes('wool')) {
+    preferred = ['O', '0', 'Q', 'K', 'k'];
+  } else {
+    preferred = [];
   }
 
-  usedSymbols.set(n, chosen);
-  return chosen;
+  const fallbackPool =
+    'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789@#$%&*+=-^_~:;?!';
+  for (const ch of preferred) {
+    if (!usedSymbols.has(ch)) return ch;
+  }
+  for (const ch of fallbackPool) {
+    if (!usedSymbols.has(ch)) return ch;
+  }
+  return '?';
+}
+
+/**
+ * Builds a single deterministic global symbol table across the entire VoxelGrid
+ * (ordered by descending block count so core structure always gets consistent glyphs).
+ */
+export function createGlobalSymbolMap(grid: VoxelGrid): Map<string, string> {
+  const counts = new Map<string, { state: CanonicalBlockState; count: number }>();
+  grid.forEachNonAir((_x, _y, _z, st) => {
+    const key = st.name;
+    const prev = counts.get(key);
+    if (prev) prev.count++;
+    else counts.set(key, { state: st, count: 1 });
+  });
+
+  const sorted = [...counts.entries()].sort((a, b) => b[1].count - a[1].count);
+  const symbolToName = new Map<string, string>();
+  const nameToSymbol = new Map<string, string>();
+
+  for (const [name, entry] of sorted) {
+    const sym = pickCategorySymbol(entry.state, symbolToName);
+    symbolToName.set(sym, name);
+    nameToSymbol.set(name, sym);
+  }
+  return nameToSymbol;
 }
 
 export function renderAsciiSlice(
   grid: VoxelGrid,
-  options: { axis: 'y' | 'x' | 'z'; index: number }
+  options: { axis: 'y' | 'x' | 'z'; index: number; symbolMap?: Map<string, string> }
 ): string {
   const [sx, sy, sz] = grid.size;
-  const used = new Map<string, string>();
-  const lines: string[] = [];
+  const globalMap = options.symbolMap ?? createGlobalSymbolMap(grid);
+  const sliceLegend = new Map<string, string>();
 
+  const getSym = (st: CanonicalBlockState): string => {
+    if (isAirName(st.name)) return ' ';
+    const sym = globalMap.get(st.name) ?? '?';
+    if (!sliceLegend.has(sym)) {
+      sliceLegend.set(sym, st.name.replace('minecraft:', ''));
+    }
+    return sym;
+  };
+
+  const lines: string[] = [];
   if (options.axis === 'y') {
     const y = Math.max(0, Math.min(sy - 1, options.index));
-    lines.push(`=== Y-SLICE y=${y} (X: 0..${sx - 1} East ->, Z: 0..${sz - 1} South v) ===`);
-    let header = '    ';
-    for (let x = 0; x < sx; x++) header += x % 10;
-    lines.push(header);
-
+    lines.push(`=== Y-SLICE y=${y} (top-down: x=0..${sx - 1} right, z=0..${sz - 1} down) ===`);
     for (let z = 0; z < sz; z++) {
-      let row = `${String(z).padStart(2, ' ')} |`;
+      let row = `${String(z).padStart(2, ' ')}|`;
       for (let x = 0; x < sx; x++) {
-        row += pickCategorySymbol(grid.get(x, y, z), used);
+        row += getSym(grid.get(x, y, z));
       }
       row += '|';
       lines.push(row);
     }
   } else if (options.axis === 'z') {
     const z = Math.max(0, Math.min(sz - 1, options.index));
-    lines.push(`=== Z-SLICE z=${z} (X: 0..${sx - 1} East ->, Y: ${sy - 1}..0 Top->Bottom) ===`);
-    let header = '    ';
-    for (let x = 0; x < sx; x++) header += x % 10;
-    lines.push(header);
-
+    lines.push(`=== Z-SLICE z=${z} (x=0..${sx - 1} right, y=${sy - 1}..0 down) ===`);
     for (let y = sy - 1; y >= 0; y--) {
-      let row = `${String(y).padStart(2, ' ')} |`;
+      let row = `${String(y).padStart(2, ' ')}|`;
       for (let x = 0; x < sx; x++) {
-        row += pickCategorySymbol(grid.get(x, y, z), used);
+        row += getSym(grid.get(x, y, z));
       }
       row += '|';
       lines.push(row);
     }
   } else {
     const x = Math.max(0, Math.min(sx - 1, options.index));
-    lines.push(`=== X-SLICE x=${x} (Z: 0..${sz - 1} South ->, Y: ${sy - 1}..0 Top->Bottom) ===`);
-    let header = '    ';
-    for (let z = 0; z < sz; z++) header += z % 10;
-    lines.push(header);
-
+    lines.push(`=== X-SLICE x=${x} (z=0..${sz - 1} right, y=${sy - 1}..0 down) ===`);
     for (let y = sy - 1; y >= 0; y--) {
-      let row = `${String(y).padStart(2, ' ')} |`;
+      let row = `${String(y).padStart(2, ' ')}|`;
       for (let z = 0; z < sz; z++) {
-        row += pickCategorySymbol(grid.get(x, y, z), used);
+        row += getSym(grid.get(x, y, z));
       }
       row += '|';
       lines.push(row);
     }
   }
 
-  if (used.size > 0) {
-    const legend = Array.from(used.entries())
-      .map(([name, sym]) => `${sym}=${name.replace('minecraft:', '')}`)
-      .join('  ');
-    lines.push(`Legend: ${legend}`);
-  } else {
-    lines.push('Legend: (empty slice)');
+  lines.push('Legend:');
+  for (const [sym, name] of sliceLegend) {
+    lines.push(`  [${sym}] = ${name}`);
   }
-
   return lines.join('\n');
 }
 
 export function renderElevationSummary(grid: VoxelGrid): string {
   const [sx, sy, sz] = grid.size;
-  const used = new Map<string, string>();
   const lines: string[] = [];
-
-  lines.push(`=== SOUTH ELEVATION (Looking North: X=0..${sx - 1}, Y=${sy - 1}..0) ===`);
+  lines.push(`=== SOUTH ELEVATION SILHOUETTE (X vs Y) ===`);
   for (let y = sy - 1; y >= 0; y--) {
-    let row = `${String(y).padStart(2, ' ')} |`;
+    let row = `${String(y).padStart(2, ' ')}|`;
+    let any = false;
     for (let x = 0; x < sx; x++) {
-      let ch = ' ';
-      for (let z = sz - 1; z >= 0; z--) {
+      let found = false;
+      for (let z = 0; z < sz; z++) {
         if (!grid.isAir(x, y, z)) {
-          ch = pickCategorySymbol(grid.get(x, y, z), used);
+          found = true;
           break;
         }
       }
-      row += ch;
+      if (found) any = true;
+      row += found ? '#' : ' ';
     }
     row += '|';
-    lines.push(row);
+    if (any || y === 0) lines.push(row);
   }
 
-  lines.push(`=== EAST ELEVATION (Looking West: Z=0..${sz - 1}, Y=${sy - 1}..0) ===`);
+  lines.push(`=== EAST ELEVATION SILHOUETTE (Z vs Y) ===`);
   for (let y = sy - 1; y >= 0; y--) {
-    let row = `${String(y).padStart(2, ' ')} |`;
+    let row = `${String(y).padStart(2, ' ')}|`;
+    let any = false;
     for (let z = 0; z < sz; z++) {
-      let ch = ' ';
-      for (let x = sx - 1; x >= 0; x--) {
+      let found = false;
+      for (let x = 0; x < sx; x++) {
         if (!grid.isAir(x, y, z)) {
-          ch = pickCategorySymbol(grid.get(x, y, z), used);
+          found = true;
           break;
         }
       }
-      row += ch;
+      if (found) any = true;
+      row += found ? '#' : ' ';
     }
     row += '|';
-    lines.push(row);
+    if (any || y === 0) lines.push(row);
+  }
+  return lines.join('\n');
+}
+
+export function renderBuildSummary(
+  compiled: CompiledBuild,
+  spatial?: SpatialLintResult
+): string {
+  const lines: string[] = [];
+  const { blueprint, stats, issues } = compiled;
+  lines.push(`=== Build Summary: ${blueprint.meta.name} (${blueprint.meta.mode}) ===`);
+  lines.push(
+    `Size: ${stats.size.join('x')} | Non-air blocks: ${stats.nonAirBlocks} | Unique states: ${stats.uniqueStates} | TileEntities: ${stats.tileEntitiesCount}`
+  );
+  lines.push(`Diagnostics: ${stats.errorCount} error(s), ${stats.warningCount} warning(s)`);
+
+  if (spatial) {
+    const s = spatial.summary;
+    lines.push(
+      `Spatial QA: reachableTiles=${s.reachableTiles}, staircases=${s.staircasesChecked}, skyLeaks=${s.skyLeakCount}, blockedWindows=${s.blockedWindowCount}, darkClusters=${s.darkClustersCount}, unreachableRooms=${s.unreachableRooms}`
+    );
+    if (s.zones.length > 0) {
+      lines.push('Zones:');
+      for (const z of s.zones) {
+        lines.push(
+          `  - ${z.name} [${z.kind}] ${z.from.join(',')}..${z.to.join(',')}: reachableTiles=${z.reachableFloorTiles}, darkTiles=${z.darkSpawnTiles}`
+        );
+      }
+    }
   }
 
-  if (used.size > 0) {
-    const legend = Array.from(used.entries())
-      .map(([name, sym]) => `${sym}=${name.replace('minecraft:', '')}`)
-      .join('  ');
-    lines.push(`Legend: ${legend}`);
+  lines.push('Top Materials:');
+  for (const m of stats.materials.slice(0, 12)) {
+    lines.push(`  - ${m.block.replace(/^minecraft:/, '')}: ${m.count}`);
+  }
+  if (stats.materials.length > 12) {
+    lines.push(`  ... +${stats.materials.length - 12} more material(s)`);
+  }
+
+  if (issues.length > 0) {
+    lines.push('Issues:');
+    for (const iss of issues.slice(0, 15)) {
+      lines.push(`  [${iss.severity.toUpperCase()}] ${iss.code} @ [${iss.pos.join(',')}]: ${iss.message}`);
+    }
+    if (issues.length > 15) {
+      lines.push(`  ... +${issues.length - 15} more issue(s)`);
+    }
   }
 
   return lines.join('\n');

@@ -7,6 +7,7 @@ import type {
   LineOpSchema,
   PlaneOpSchema,
   PointsOpSchema,
+  ResolvedOp,
   SetOpSchema,
   SphereOrDomeOpSchema,
 } from '../schema.ts';
@@ -14,15 +15,15 @@ import type { Axis, Vec3 } from '../types.ts';
 import type { VoxelGrid } from '../voxel-grid.ts';
 import { type CompileContext, normalizeBoxBounds } from './compile-context.ts';
 
-type SetOp = z.infer<typeof SetOpSchema>;
-type PointsOp = z.infer<typeof PointsOpSchema>;
-type BoxOp = z.infer<typeof BoxOpSchema>;
-type PlaneOp = z.infer<typeof PlaneOpSchema>;
-type LineOp = z.infer<typeof LineOpSchema>;
-type CylinderOp = z.infer<typeof CylinderOpSchema>;
-type SphereOrDomeOp = z.infer<typeof SphereOrDomeOpSchema>;
-type ConeOrPyramidOp = z.infer<typeof ConeOrPyramidOpSchema>;
-type BezierTubeOp = z.infer<typeof BezierTubeOpSchema>;
+type SetOp = ResolvedOp<z.infer<typeof SetOpSchema>>;
+type PointsOp = ResolvedOp<z.infer<typeof PointsOpSchema>>;
+type BoxOp = ResolvedOp<z.infer<typeof BoxOpSchema>>;
+type PlaneOp = ResolvedOp<z.infer<typeof PlaneOpSchema>>;
+type LineOp = ResolvedOp<z.infer<typeof LineOpSchema>>;
+type CylinderOp = ResolvedOp<z.infer<typeof CylinderOpSchema>>;
+type SphereOrDomeOp = ResolvedOp<z.infer<typeof SphereOrDomeOpSchema>>;
+type ConeOrPyramidOp = ResolvedOp<z.infer<typeof ConeOrPyramidOpSchema>>;
+type BezierTubeOp = ResolvedOp<z.infer<typeof BezierTubeOpSchema>>;
 
 function paintSphereBrush(
   grid: VoxelGrid,
@@ -236,7 +237,17 @@ export function executeSphereOrDomeOp(
         if (dOuter > 1.03) continue;
         if (hollow) {
           const dInner = (dx * dx) / (irx * irx) + (dy * dy) / (iry * iry) + (dz * dz) / (irz * irz);
-          if (dInner < 0.96) continue;
+          if (dInner < 0.96) {
+            // Keep voxel if any 6-connected face neighbor falls outside the outer ellipsoid (6-connected watertightness!)
+            const onSurface =
+              ((dx + 1) * (dx + 1)) / (rx * rx) + (dy * dy) / (ry * ry) + (dz * dz) / (rz * rz) > 1.03 ||
+              ((dx - 1) * (dx - 1)) / (rx * rx) + (dy * dy) / (ry * ry) + (dz * dz) / (rz * rz) > 1.03 ||
+              (dx * dx) / (rx * rx) + ((dy + 1) * (dy + 1)) / (ry * ry) + (dz * dz) / (rz * rz) > 1.03 ||
+              (dx * dx) / (rx * rx) + ((dy - 1) * (dy - 1)) / (ry * ry) + (dz * dz) / (rz * rz) > 1.03 ||
+              (dx * dx) / (rx * rx) + (dy * dy) / (ry * ry) + ((dz + 1) * (dz + 1)) / (rz * rz) > 1.03 ||
+              (dx * dx) / (rx * rx) + (dy * dy) / (ry * ry) + ((dz - 1) * (dz - 1)) / (rz * rz) > 1.03;
+            if (!onSurface) continue;
+          }
         }
         ctx.placeSpec(
           grid,
@@ -266,11 +277,18 @@ export function executeConeOrPyramidOp(
   const hollow = op.hollow ?? false;
   const curve = op.curve ?? 1;
 
+  const radiusAt = (layerY: number): number => {
+    const t = op.height <= 1 ? 0 : layerY / (op.height - 1);
+    return op.radius * Math.pow(Math.max(0, 1 - t), curve);
+  };
+
   for (let dy = 0; dy < op.height; dy++) {
-    const t = op.height <= 1 ? 0 : dy / (op.height - 1);
-    const localR = op.radius * Math.pow(Math.max(0, 1 - t), curve);
+    const localR = radiusAt(dy);
+    const prevR = dy > 0 ? radiusAt(dy - 1) : localR;
+    const nextR = dy < op.height - 1 ? radiusAt(dy + 1) : 0;
     const rCeil = Math.ceil(localR);
-    const innerR = Math.max(0, localR - 1.25);
+    // Guarantee overlap with adjacent layers above/below so concave (curve < 1) spires never form sky pinholes
+    const innerR = Math.max(0, Math.min(localR - 1.25, Math.min(prevR, nextR) - 0.35));
 
     for (let dz = -rCeil; dz <= rCeil; dz++) {
       for (let dx = -rCeil; dx <= rCeil; dx++) {

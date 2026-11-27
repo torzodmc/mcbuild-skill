@@ -3,13 +3,19 @@ import type {
   BlockSpec,
   CanonicalBlockState,
   LintIssue,
+  ResolvedZone,
   Vec3,
 } from '../types.ts';
 import type { BlockRegistry } from '../registry/block-registry.ts';
 import { sortProperties } from '../registry/block-registry.ts';
 import { SeededRng, hashCoords } from '../rng.ts';
 import type { ComponentDef } from '../schema.ts';
-import { VoxelGrid } from '../voxel-grid.ts';
+import { VoxelGrid, isAirName } from '../voxel-grid.ts';
+
+export interface ProtectedAirEntry {
+  label: string;
+  enforce: 'block' | 'warn';
+}
 
 export class CompileContext {
   readonly registry: BlockRegistry;
@@ -17,17 +23,69 @@ export class CompileContext {
   readonly components: Record<string, ComponentDef>;
   /** Maps grid voxel index -> property keys explicitly specified by the author (protected from auto-state) */
   readonly explicitLocks = new Map<number, Set<string>>();
+  /** Maps grid voxel index -> protected airspace reservation */
+  readonly protectedAir = new Map<number, ProtectedAirEntry>();
+  /** Resolved numeric variables in scope */
+  vars: Record<string, number> = {};
+  /** Local coordinate origin added by enclosing in_zone op */
+  originOffset: Vec3 = [0, 0, 0];
+  /** Resolved build zones for spatial QA & summary reporting */
+  readonly resolvedZones: Record<string, ResolvedZone> = {};
   readonly warnings: LintIssue[] = [];
   private oobWarnCount = 0;
+  private clearanceWarnCount = 0;
 
   constructor(
     registry: BlockRegistry,
     palettes: Record<string, BlockSpec>,
-    components: Record<string, ComponentDef>
+    components: Record<string, ComponentDef>,
+    vars: Record<string, number> = {},
+    resolvedZones: Record<string, ResolvedZone> = {}
   ) {
     this.registry = registry;
     this.palettes = palettes;
     this.components = components;
+    this.vars = { ...vars };
+    this.resolvedZones = { ...resolvedZones };
+  }
+
+  private expandSpecBlockNames(entry: string, depth = 0): string[] {
+    if (depth > 8) return [];
+    const trimmed = entry.trim();
+    if (trimmed.startsWith('$')) {
+      const ref = this.palettes[trimmed] ?? this.palettes[trimmed.slice(1)];
+      if (!ref) return [];
+      if (typeof ref === 'string') return this.expandSpecBlockNames(ref, depth + 1);
+      return ref.flatMap((w) => this.expandSpecBlockNames(w.block, depth + 1));
+    }
+    const base = trimmed.split('[')[0].trim();
+    if (this.registry.hasBlock(base)) {
+      return [this.registry.parseBlockState(base).name];
+    }
+    return [base.startsWith('minecraft:') ? base : `minecraft:${base}`];
+  }
+
+  expandMask(mask?: BlockMask): BlockMask | undefined {
+    if (!mask || typeof mask !== 'object') return mask;
+    return {
+      only: mask.only ? mask.only.flatMap((s) => this.expandSpecBlockNames(s)) : undefined,
+      except: mask.except ? mask.except.flatMap((s) => this.expandSpecBlockNames(s)) : undefined,
+    };
+  }
+
+  registerClearance(
+    grid: VoxelGrid,
+    x: number,
+    y: number,
+    z: number,
+    label: string,
+    enforce: 'block' | 'warn' = 'block'
+  ): void {
+    const ix = Math.round(x);
+    const iy = Math.round(y);
+    const iz = Math.round(z);
+    if (!grid.inBounds(ix, iy, iz)) return;
+    this.protectedAir.set(grid.index(ix, iy, iz), { label, enforce });
   }
 
   resolveBlockSpec(
@@ -80,6 +138,36 @@ export class CompileContext {
     this.oobWarnCount++;
   }
 
+  private checkClearanceCollision(
+    grid: VoxelGrid,
+    ix: number,
+    iy: number,
+    iz: number,
+    stateName: string,
+    opLabel: string
+  ): boolean {
+    if (isAirName(stateName)) return false;
+    const idx = grid.index(ix, iy, iz);
+    const guard = this.protectedAir.get(idx);
+    if (!guard) return false;
+
+    if (this.clearanceWarnCount < 25) {
+      this.warnings.push({
+        severity: guard.enforce === 'block' ? 'warning' : 'error',
+        code: 'CLEARANCE_COLLISION',
+        pos: [ix, iy, iz],
+        block: stateName,
+        message: `${opLabel} tried to place ${stateName} inside protected airspace "${guard.label}" at [${ix}, ${iy}, ${iz}].`,
+        suggestion:
+          guard.enforce === 'block'
+            ? 'The write was blocked to preserve passable headroom; adjust your floor/wall mask or bounds.'
+            : 'Leave stairwell/doorway clearance open or use mask: "only_air".',
+      });
+    }
+    this.clearanceWarnCount++;
+    return guard.enforce === 'block';
+  }
+
   placeSpec(
     grid: VoxelGrid,
     x: number,
@@ -101,6 +189,10 @@ export class CompileContext {
     }
 
     const parsed = this.resolveBlockSpec(spec, seed, ix, iy, iz);
+    if (this.checkClearanceCollision(grid, ix, iy, iz, parsed.state.name, opLabel)) {
+      return false;
+    }
+
     const mergedProps = { ...parsed.state.properties };
     const locks = new Set(parsed.explicitKeys);
 
@@ -121,7 +213,8 @@ export class CompileContext {
       properties: sortProperties(mergedProps),
     };
 
-    const placed = grid.set(ix, iy, iz, finalState, mask);
+    const resolvedMask = this.expandMask(mask);
+    const placed = grid.set(ix, iy, iz, finalState, resolvedMask);
     if (placed) {
       const idx = grid.index(ix, iy, iz);
       if (locks.size > 0) {
@@ -150,7 +243,12 @@ export class CompileContext {
       this.recordOutOfBounds([ix, iy, iz], opLabel);
       return false;
     }
-    const placed = grid.set(ix, iy, iz, state, mask);
+    if (this.checkClearanceCollision(grid, ix, iy, iz, state.name, opLabel)) {
+      return false;
+    }
+
+    const resolvedMask = this.expandMask(mask);
+    const placed = grid.set(ix, iy, iz, state, resolvedMask);
     if (placed) {
       const idx = grid.index(ix, iy, iz);
       const locks = new Set(explicitKeys ?? []);

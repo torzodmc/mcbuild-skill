@@ -4,6 +4,7 @@ import {
   Compass,
   Download,
   Eye,
+  Footprints,
   Grid,
   Move3d,
   Upload,
@@ -56,6 +57,7 @@ interface UploadAndGalleryBarProps {
   onSnapPreset: (preset: CameraPreset) => void;
   onOpenExport: () => void;
   hasGrid: boolean;
+  liveStatus?: 'off' | 'connected' | 'reloading';
 }
 
 export function UploadAndGalleryBar({
@@ -70,6 +72,7 @@ export function UploadAndGalleryBar({
   onSnapPreset,
   onOpenExport,
   hasGrid,
+  liveStatus = 'off',
 }: UploadAndGalleryBarProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
 
@@ -161,7 +164,34 @@ export function UploadAndGalleryBar({
             <Move3d className="h-3.5 w-3.5" />
             Fly
           </button>
+          <button
+            type="button"
+            onClick={() => onToggleCameraMode('walk')}
+            className={`flex items-center gap-1 rounded px-2 py-1 font-medium transition ${
+              cameraMode === 'walk'
+                ? 'bg-emerald-500/20 text-emerald-300'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+            title="First-person 1.8m player walkthrough with collision & stair climbing"
+          >
+            <Footprints className="h-3.5 w-3.5" />
+            Walk
+          </button>
         </div>
+
+        {liveStatus !== 'off' && (
+          <span
+            className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-emerald-300"
+            title="Live auto-reload connected to mcbuild view server"
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                liveStatus === 'reloading' ? 'bg-amber-400 animate-ping' : 'bg-emerald-400 animate-pulse'
+              }`}
+            />
+            {liveStatus === 'reloading' ? 'Reloading' : 'Live'}
+          </span>
+        )}
 
         <div className="hidden lg:flex items-center gap-1 rounded-md border border-slate-800 bg-slate-950/60 p-0.5 text-[11px]">
           {(['iso', 'north', 'south', 'east', 'west', 'top'] as CameraPreset[]).map((p) => (

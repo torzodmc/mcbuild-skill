@@ -66,7 +66,35 @@ export type BlockMask =
   | 'replace_all'
   | 'only_air'
   | 'only_solid'
-  | { only: string[] };
+  | { only?: string[]; except?: string[] };
+
+export type ZoneKind = 'room' | 'hallway' | 'stairwell' | 'farm_bay' | 'exterior';
+
+export interface ResolvedZone {
+  name: string;
+  from: Vec3;
+  to: Vec3;
+  kind: ZoneKind;
+}
+
+export interface SpatialZoneStats {
+  name: string;
+  kind: ZoneKind;
+  from: Vec3;
+  to: Vec3;
+  reachableFloorTiles: number;
+  darkSpawnTiles: number;
+}
+
+export interface SpatialSummary {
+  reachableTiles: number;
+  staircasesChecked: number;
+  unreachableRooms: number;
+  skyLeakCount: number;
+  blockedWindowCount: number;
+  darkClustersCount: number;
+  zones: SpatialZoneStats[];
+}
 
 export interface WeightedBlockOption {
   block: string;

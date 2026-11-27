@@ -1,11 +1,15 @@
 import type { z } from 'zod';
+import { evalIntExpr, resolveVec3Expr, type NumExpr, type Vec3Expr } from '../expr.ts';
 import type {
   BuildOp,
+  ClearanceOpSchema,
+  InZoneOp,
   MirrorOpSchema,
   PlaceOpSchema,
   PolarRepeatOpSchema,
   RepeatOp,
   ReplaceOpSchema,
+  ResolvedOp,
   ScatterOpSchema,
 } from '../schema.ts';
 import type { MirrorAxis, Rotation, Vec3 } from '../types.ts';
@@ -15,14 +19,15 @@ import {
   transformSize,
 } from '../registry/transform.ts';
 import { spatialFloat } from '../rng.ts';
-import { VoxelGrid } from '../voxel-grid.ts';
+import { AIR_STATE, VoxelGrid } from '../voxel-grid.ts';
 import { CompileContext, normalizeBoxBounds } from './compile-context.ts';
 
-type PlaceOp = z.infer<typeof PlaceOpSchema>;
-type PolarRepeatOp = z.infer<typeof PolarRepeatOpSchema>;
-type MirrorOp = z.infer<typeof MirrorOpSchema>;
-type ReplaceOp = z.infer<typeof ReplaceOpSchema>;
-type ScatterOp = z.infer<typeof ScatterOpSchema>;
+type PlaceOp = ResolvedOp<z.infer<typeof PlaceOpSchema>>;
+type PolarRepeatOp = ResolvedOp<z.infer<typeof PolarRepeatOpSchema>>;
+type MirrorOp = ResolvedOp<z.infer<typeof MirrorOpSchema>>;
+type ReplaceOp = ResolvedOp<z.infer<typeof ReplaceOpSchema>>;
+type ScatterOp = ResolvedOp<z.infer<typeof ScatterOpSchema>>;
+type ClearanceOp = ResolvedOp<z.infer<typeof ClearanceOpSchema>>;
 
 export type OpRunnerFn = (
   grid: VoxelGrid,
@@ -31,8 +36,18 @@ export type OpRunnerFn = (
   baseSeed: number
 ) => void;
 
-function shiftVec(v: Vec3, off: Vec3): Vec3 {
-  return [v[0] + off[0], v[1] + off[1], v[2] + off[2]];
+function shiftNumExpr(val: NumExpr, delta: number): NumExpr {
+  if (delta === 0) return val;
+  if (typeof val === 'number') return val + delta;
+  return `(${val}) + (${delta})`;
+}
+
+function shiftVecExpr(v: Vec3Expr, off: Vec3): Vec3Expr {
+  return [
+    shiftNumExpr(v[0], off[0]),
+    shiftNumExpr(v[1], off[1]),
+    shiftNumExpr(v[2], off[2]),
+  ];
 }
 
 export function offsetBuildOp(op: BuildOp, off: Vec3): BuildOp {
@@ -43,11 +58,16 @@ export function offsetBuildOp(op: BuildOp, off: Vec3): BuildOp {
     case 'sign':
     case 'container':
     case 'redstone_component':
-      return { ...op, pos: shiftVec(op.pos, off) };
+      return { ...op, pos: shiftVecExpr(op.pos, off) };
     case 'points':
       return {
         ...op,
-        entries: op.entries.map(([x, y, z, b]) => [x + off[0], y + off[1], z + off[2], b]),
+        entries: op.entries.map(([x, y, z, b]) => [
+          shiftNumExpr(x, off[0]),
+          shiftNumExpr(y, off[1]),
+          shiftNumExpr(z, off[2]),
+          b,
+        ]),
       };
     case 'box':
     case 'plane':
@@ -57,49 +77,64 @@ export function offsetBuildOp(op: BuildOp, off: Vec3): BuildOp {
     case 'arch':
     case 'replace':
     case 'scatter':
-      return { ...op, from: shiftVec(op.from, off), to: shiftVec(op.to, off) };
+    case 'clearance':
+      return { ...op, from: shiftVecExpr(op.from, off), to: shiftVecExpr(op.to, off) };
+    case 'compound_roof':
+      return {
+        ...op,
+        sections: op.sections.map((sec) => ({
+          ...sec,
+          from: shiftVecExpr(sec.from, off),
+          to: shiftVecExpr(sec.to, off),
+        })),
+      };
     case 'cylinder':
     case 'sphere':
     case 'dome':
     case 'spiral_stairs':
     case 'polar_repeat':
-      return { ...op, center: shiftVec(op.center, off) };
+      return { ...op, center: shiftVecExpr(op.center, off) };
     case 'cone':
     case 'pyramid':
-      return { ...op, baseCenter: shiftVec(op.baseCenter, off) };
+      return { ...op, baseCenter: shiftVecExpr(op.baseCenter, off) };
     case 'bezier_tube':
-      return { ...op, points: op.points.map((p) => shiftVec(p, off)) };
+      return { ...op, points: op.points.map((p) => shiftVecExpr(p, off)) };
     case 'stairs_run':
-      return { ...op, from: shiftVec(op.from, off) };
+      return { ...op, from: shiftVecExpr(op.from, off) };
     case 'bed':
-      return { ...op, footPos: shiftVec(op.footPos, off) };
+      return { ...op, footPos: shiftVecExpr(op.footPos, off) };
     case 'double_chest':
-      return { ...op, leftPos: shiftVec(op.leftPos, off) };
+      return { ...op, leftPos: shiftVecExpr(op.leftPos, off) };
     case 'hopper_chain':
       return {
         ...op,
-        path: op.path.map((p) => shiftVec(p, off)),
-        into: shiftVec(op.into, off),
+        path: op.path.map((p) => shiftVecExpr(p, off)),
+        into: shiftVecExpr(op.into, off),
       };
     case 'water_stream':
-      return { ...op, source: shiftVec(op.source, off) };
+      return { ...op, source: shiftVecExpr(op.source, off) };
     case 'place':
-      return { ...op, at: shiftVec(op.at, off) };
+      return { ...op, at: shiftVecExpr(op.at, off) };
     case 'repeat':
       return {
         ...op,
-        at: op.at ? shiftVec(op.at, off) : undefined,
+        at: op.at ? shiftVecExpr(op.at, off) : undefined,
         template: op.template ? offsetBuildOp(op.template, off) : undefined,
         ops: op.ops ? op.ops.map((sub) => offsetBuildOp(sub, off)) : undefined,
+      };
+    case 'in_zone':
+      return {
+        ...op,
+        ops: op.ops.map((sub) => offsetBuildOp(sub, off)),
       };
     case 'mirror':
       return {
         ...op,
         box: {
-          from: shiftVec(op.box.from, off),
-          to: shiftVec(op.box.to, off),
+          from: shiftVecExpr(op.box.from, off),
+          to: shiftVecExpr(op.box.to, off),
         },
-        planeCoord: op.planeCoord + (op.axis === 'x' ? off[0] : off[2]),
+        planeCoord: shiftNumExpr(op.planeCoord, op.axis === 'x' ? off[0] : off[2]),
       };
   }
 }
@@ -119,10 +154,16 @@ export function executePlaceOp(
   }
 
   const subGrid = new VoxelGrid(comp.size);
-  const subCtx = new CompileContext(ctx.registry, ctx.palettes, ctx.components);
+  // Component internal coords are local to [0..comp.size-1], inheriting global vars (no parent zone origin offset!)
+  const subCtx = new CompileContext(
+    ctx.registry,
+    ctx.palettes,
+    ctx.components,
+    ctx.vars,
+    ctx.resolvedZones
+  );
   runOps(subGrid, comp.ops, subCtx, seed);
 
-  // Merge any warnings produced inside component offset into world coords
   for (const w of subCtx.warnings) {
     const transformed = transformCoord(w.pos, comp.size, op.rotate, op.mirror);
     ctx.warnings.push({
@@ -133,6 +174,13 @@ export function executePlaceOp(
 
   const rot: Rotation = op.rotate ?? 0;
   const mir: MirrorAxis = op.mirror ?? 'none';
+
+  // Propagate protectedAir reservations inside component to world coordinates
+  for (const [subIdx, guard] of subCtx.protectedAir.entries()) {
+    const [lx, ly, lz] = subGrid.coordsFromIndex(subIdx);
+    const [tx, ty, tz] = transformCoord([lx, ly, lz], comp.size, rot, mir);
+    ctx.registerClearance(grid, op.at[0] + tx, op.at[1] + ty, op.at[2] + tz, guard.label, guard.enforce);
+  }
 
   subGrid.forEachNonAir((lx, ly, lz, state, subIdx) => {
     const [tx, ty, tz] = transformCoord([lx, ly, lz], comp.size, rot, mir);
@@ -171,8 +219,8 @@ export function executeRepeatOp(
   seed: number,
   runOps: OpRunnerFn
 ): void {
-  const [nx, ny, nz] = op.count;
-  const [dx, dy, dz] = op.step;
+  const [nx, ny, nz] = resolveVec3Expr(op.count, ctx.vars);
+  const [dx, dy, dz] = resolveVec3Expr(op.step, ctx.vars);
 
   for (let iy = 0; iy < ny; iy++) {
     for (let iz = 0; iz < nz; iz++) {
@@ -181,13 +229,13 @@ export function executeRepeatOp(
         const iterSeed = seed ^ ((ix * 73856093) ^ (iy * 19349663) ^ (iz * 83492791));
 
         if (op.component) {
-          const baseAt = op.at ?? [0, 0, 0];
+          const baseAt = op.at ? resolveVec3Expr(op.at, ctx.vars, ctx.originOffset) : [...ctx.originOffset] as Vec3;
           executePlaceOp(
             grid,
             {
               op: 'place',
               component: op.component,
-              at: shiftVec(baseAt, offset),
+              at: [baseAt[0] + offset[0], baseAt[1] + offset[1], baseAt[2] + offset[2]],
               rotate: op.rotate ?? 0,
               mirror: op.mirror ?? 'none',
               mask: op.mask,
@@ -209,6 +257,66 @@ export function executeRepeatOp(
             iterSeed
           );
         }
+      }
+    }
+  }
+}
+
+export function executeInZoneOp(
+  grid: VoxelGrid,
+  op: InZoneOp,
+  ctx: CompileContext,
+  seed: number,
+  runOps: OpRunnerFn
+): void {
+  const zone = ctx.resolvedZones[op.zone];
+  if (!zone) {
+    throw new Error(
+      `Unknown zone "${op.zone}". Defined zones: [${Object.keys(ctx.resolvedZones).join(', ')}]`
+    );
+  }
+  const prevOffset = ctx.originOffset;
+  const prevVars = ctx.vars;
+
+  const zw = zone.to[0] - zone.from[0] + 1;
+  const zh = zone.to[1] - zone.from[1] + 1;
+  const zd = zone.to[2] - zone.from[2] + 1;
+
+  ctx.originOffset = [
+    prevOffset[0] + zone.from[0],
+    prevOffset[1] + zone.from[1],
+    prevOffset[2] + zone.from[2],
+  ];
+  ctx.vars = {
+    ...prevVars,
+    zw,
+    zh,
+    zd,
+    zcx: Math.floor((zw - 1) / 2),
+    zcz: Math.floor((zd - 1) / 2),
+  };
+
+  try {
+    runOps(grid, op.ops, ctx, seed);
+  } finally {
+    ctx.originOffset = prevOffset;
+    ctx.vars = prevVars;
+  }
+}
+
+export function executeClearanceOp(
+  grid: VoxelGrid,
+  op: ClearanceOp,
+  ctx: CompileContext
+): void {
+  const { minX, maxX, minY, maxY, minZ, maxZ } = normalizeBoxBounds(op.from, op.to);
+  for (let y = minY; y <= maxY; y++) {
+    for (let z = minZ; z <= maxZ; z++) {
+      for (let x = minX; x <= maxX; x++) {
+        if (op.carve !== false) {
+          grid.set(x, y, z, AIR_STATE);
+        }
+        ctx.registerClearance(grid, x, y, z, op.label, op.enforce);
       }
     }
   }
@@ -280,8 +388,8 @@ export function executeMirrorOp(
   ctx: CompileContext
 ): void {
   const { minX, maxX, minY, maxY, minZ, maxZ } = normalizeBoxBounds(op.box.from, op.box.to);
+  const planeCoord = evalIntExpr(op.planeCoord, ctx.vars);
 
-  // Snapshot source voxels so mirroring overlapping regions never feeds back on itself
   const snapshot: {
     pos: Vec3;
     state: ReturnType<VoxelGrid['get']>;
@@ -306,8 +414,8 @@ export function executeMirrorOp(
 
   for (const item of snapshot) {
     const [sx, sy, sz] = item.pos;
-    const tx = op.axis === 'x' ? 2 * op.planeCoord - sx : sx;
-    const tz = op.axis === 'z' ? 2 * op.planeCoord - sz : sz;
+    const tx = op.axis === 'x' ? 2 * planeCoord - sx : sx;
+    const tz = op.axis === 'z' ? 2 * planeCoord - sz : sz;
     const mirroredState = transformBlockState(item.state, 0, op.axis);
     const placed = ctx.placeState(
       grid,

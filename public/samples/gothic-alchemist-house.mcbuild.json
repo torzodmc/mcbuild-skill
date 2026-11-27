@@ -1,14 +1,18 @@
 {
-  "version": "1.0",
+  "version": "1.1",
   "meta": {
     "name": "Gothic Alchemist House",
     "author": "MCBuild Architect",
-    "description": "Multi-story medieval timber-framed alchemist house with stone plinth, cross-gable roof, chimney, spiral stair access, and furnished workshop.",
+    "description": "Multi-story medieval timber-framed alchemist house with stone plinth, unified compound cross-gable roof, chimney, stair access, and furnished workshop.",
     "style": "medieval_gothic",
     "mode": "aesthetic",
     "size": [21, 21, 21],
     "front": "south",
     "mcDataVersion": 4189
+  },
+  "zones": {
+    "workshop": { "kind": "room", "from": [4, 2, 6], "to": [14, 6, 14] },
+    "study": { "kind": "room", "from": [3, 8, 5], "to": [15, 11, 15] }
   },
   "palettes": {
     "$plinth": [
@@ -66,27 +70,30 @@
         { "op": "box", "from": [4, 2, 6], "to": [14, 6, 14], "block": "$stone_trim", "mode": "walls" },
         { "op": "box", "from": [3, 8, 5], "to": [15, 11, 15], "block": "$plaster", "mode": "walls" },
         {
-          "op": "gable_roof",
-          "from": [2, 12, 4],
-          "to": [16, 12, 16],
-          "ridgeAxis": "x",
-          "pitch": "normal",
-          "overhang": 1,
+          "op": "compound_roof",
+          "sections": [
+            {
+              "from": [2, 12, 4],
+              "to": [16, 12, 16],
+              "style": "gable",
+              "ridgeAxis": "x",
+              "pitch": "normal",
+              "overhang": 1
+            },
+            {
+              "from": [6, 12, 12],
+              "to": [12, 12, 18],
+              "style": "gable",
+              "ridgeAxis": "z",
+              "pitch": "normal",
+              "overhang": 1
+            }
+          ],
           "stairsBlock": "$roof",
           "slabBlock": "deepslate_tile_slab",
           "gableWallBlock": "$plaster",
+          "backingBlock": "spruce_planks",
           "soffitTrimBlock": "spruce_stairs"
-        },
-        {
-          "op": "gable_roof",
-          "from": [6, 12, 12],
-          "to": [12, 12, 18],
-          "ridgeAxis": "z",
-          "pitch": "normal",
-          "overhang": 1,
-          "stairsBlock": "spruce_stairs",
-          "slabBlock": "spruce_slab",
-          "gableWallBlock": "$plaster"
         },
         {
           "op": "arch",

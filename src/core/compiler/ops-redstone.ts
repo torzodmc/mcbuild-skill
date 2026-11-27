@@ -3,6 +3,7 @@ import type {
   ContainerOpSchema,
   HopperChainOpSchema,
   RedstoneComponentOpSchema,
+  ResolvedOp,
   SignOpSchema,
   WaterStreamOpSchema,
 } from '../schema.ts';
@@ -11,11 +12,11 @@ import { dirOffset, oppositeDir } from '../registry/transform.ts';
 import type { VoxelGrid } from '../voxel-grid.ts';
 import type { CompileContext } from './compile-context.ts';
 
-type SignOp = z.infer<typeof SignOpSchema>;
-type ContainerOp = z.infer<typeof ContainerOpSchema>;
-type RedstoneComponentOp = z.infer<typeof RedstoneComponentOpSchema>;
-type HopperChainOp = z.infer<typeof HopperChainOpSchema>;
-type WaterStreamOp = z.infer<typeof WaterStreamOpSchema>;
+type SignOp = ResolvedOp<z.infer<typeof SignOpSchema>>;
+type ContainerOp = ResolvedOp<z.infer<typeof ContainerOpSchema>>;
+type RedstoneComponentOp = ResolvedOp<z.infer<typeof RedstoneComponentOpSchema>>;
+type HopperChainOp = ResolvedOp<z.infer<typeof HopperChainOpSchema>>;
+type WaterStreamOp = ResolvedOp<z.infer<typeof WaterStreamOpSchema>>;
 
 function deltaToDir6(dx: number, dy: number, dz: number): Dir6 | null {
   if (Math.abs(dx) + Math.abs(dy) + Math.abs(dz) !== 1) return null;

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { BuildStats, LintIssue, Vec3 } from '../core/types.ts';
+import type { BuildStats, LintIssue, ResolvedZone, Vec3 } from '../core/types.ts';
 import type { BlockRegistry } from '../core/registry/block-registry.ts';
-import { parseBuildBlueprint } from '../core/schema.ts';
+import { parseBuildBlueprint, type BuildBlueprint } from '../core/schema.ts';
 import { compileBlueprint, type CompiledBuild } from '../core/compiler/compile.ts';
 import { lintPhysics } from '../core/linter/physics-linter.ts';
 import { lintRedstone } from '../core/linter/redstone-linter.ts';
+import { lintSpatialIssues } from '../core/linter/spatial-linter.ts';
 import { importLitematic } from '../core/schematic/litematic.ts';
 import { importSpongeSchem } from '../core/schematic/sponge-schem.ts';
 import { importVanillaStructure } from '../core/schematic/vanilla-nbt.ts';
@@ -78,8 +79,17 @@ const FALLBACK_STARTER_JSON = JSON.stringify(
   2
 );
 
-function runLinters(grid: VoxelGrid, reg: BlockRegistry): LintIssue[] {
-  return [...lintPhysics(grid, reg), ...lintRedstone(grid, reg)];
+function runLinters(
+  grid: VoxelGrid,
+  reg: BlockRegistry,
+  blueprint?: BuildBlueprint,
+  zones?: Record<string, ResolvedZone>
+): LintIssue[] {
+  return [
+    ...lintPhysics(grid, reg),
+    ...lintRedstone(grid, reg),
+    ...lintSpatialIssues(grid, reg, blueprint, zones),
+  ];
 }
 
 export function App() {
@@ -106,6 +116,7 @@ export function App() {
 
   const [cameraMode, setCameraMode] = useState<CameraMode>('orbit');
   const [showGrid, setShowGrid] = useState(true);
+  const [liveStatus, setLiveStatus] = useState<'off' | 'connected' | 'reloading'>('off');
   const [presetRequest, setPresetRequest] = useState<{
     preset: CameraPreset;
     seq: number;
@@ -141,21 +152,30 @@ export function App() {
   const activeIssues = importedGrid?.issues ?? compiled?.issues ?? [];
 
   const compileJsonText = useCallback(
-    (text: string, resBundle: DeepslateResourcesBundle | null = bundle) => {
+    (
+      text: string,
+      resBundle: DeepslateResourcesBundle | null = bundle,
+      preserveCamera = false
+    ) => {
       if (!resBundle) return;
       try {
         const parsedRaw = JSON.parse(text);
         const bp = parseBuildBlueprint(parsedRaw);
         const res = compileBlueprint(bp, resBundle.registry, runLinters);
+        const maxGridY = Math.max(0, res.grid.size[1] - 1);
         setImportedGrid(null);
         setCompiled(res);
         setCompileError(null);
-        setActivePassIndex(-1);
-        setSingleLayerMode(false);
-        setYRange([0, Math.max(0, res.grid.size[1] - 1)]);
-        setHighlightPos(null);
-        setSelectedHit(null);
-        setBuildSeq((s) => s + 1);
+        if (!preserveCamera) {
+          setActivePassIndex(-1);
+          setSingleLayerMode(false);
+          setYRange([0, maxGridY]);
+          setHighlightPos(null);
+          setSelectedHit(null);
+          setBuildSeq((s) => s + 1);
+        } else {
+          setYRange(([lo, hi]) => [Math.min(lo, maxGridY), Math.min(hi, maxGridY)]);
+        }
       } catch (err) {
         setCompileError(err instanceof Error ? err.message : String(err));
       }
@@ -185,7 +205,8 @@ export function App() {
       buf: Uint8Array,
       filename: string,
       kind: 'litematic' | 'schem' | 'nbt',
-      resBundle: DeepslateResourcesBundle
+      resBundle: DeepslateResourcesBundle,
+      preserveCamera = false
     ) => {
       let imported: {
         grid: VoxelGrid;
@@ -201,6 +222,7 @@ export function App() {
 
       const issues = runLinters(imported.grid, resBundle.registry);
       const materials = imported.grid.computeBillOfMaterials();
+      const maxGridY = Math.max(0, imported.grid.size[1] - 1);
       const stats: BuildStats = {
         size: [...imported.grid.size],
         volume: imported.grid.volume,
@@ -222,21 +244,31 @@ export function App() {
         stats,
         issues,
       });
-      setSingleLayerMode(false);
-      setYRange([0, Math.max(0, imported.grid.size[1] - 1)]);
-      setBuildSeq((s) => s + 1);
+      if (!preserveCamera) {
+        setSingleLayerMode(false);
+        setYRange([0, maxGridY]);
+        setBuildSeq((s) => s + 1);
+      } else {
+        setYRange(([lo, hi]) => [Math.min(lo, maxGridY), Math.min(hi, maxGridY)]);
+      }
     },
     []
   );
 
   useEffect(() => {
     let cancelled = false;
+    let eventSource: EventSource | null = null;
     loadDeepslateResources()
       .then(async (resBundle) => {
         if (cancelled) return;
         setBundle(resBundle);
 
         let loadedAutoload = false;
+        let autoloadMeta: {
+          hasFile: boolean;
+          filename: string | null;
+          kind: 'json' | 'litematic' | 'schem' | 'nbt' | null;
+        } | null = null;
         try {
           const metaResp = await fetch('/__mcbuild_autoload_meta', { cache: 'no-store' });
           if (metaResp.ok) {
@@ -245,6 +277,7 @@ export function App() {
               filename: string | null;
               kind: 'json' | 'litematic' | 'schem' | 'nbt' | null;
             };
+            autoloadMeta = meta;
             if (meta.hasFile && meta.filename && meta.kind) {
               const fileResp = await fetch('/__mcbuild_autoload_file', { cache: 'no-store' });
               if (fileResp.ok && !cancelled) {
@@ -265,6 +298,38 @@ export function App() {
           // Standard static hosting without CLI autoload server
         }
 
+        if (loadedAutoload && autoloadMeta?.filename && autoloadMeta?.kind && typeof EventSource !== 'undefined') {
+          const kind = autoloadMeta.kind;
+          const filename = autoloadMeta.filename;
+          const es = new EventSource('/__mcbuild_events');
+          eventSource = es;
+          setLiveStatus('connected');
+          es.addEventListener('open', () => {
+            if (!cancelled) setLiveStatus('connected');
+          });
+          es.addEventListener('error', () => {
+            if (!cancelled) setLiveStatus('off');
+          });
+          es.addEventListener('reload', async () => {
+            if (cancelled) return;
+            setLiveStatus('reloading');
+            try {
+              const fileResp = await fetch('/__mcbuild_autoload_file', { cache: 'no-store' });
+              if (!fileResp.ok || cancelled) return;
+              if (kind === 'json') {
+                const text = await fileResp.text();
+                setJsonSource(text);
+                compileJsonText(text, resBundle, true);
+              } else {
+                const buf = new Uint8Array(await fileResp.arrayBuffer());
+                loadBinarySchematicBuffer(buf, filename, kind, resBundle, true);
+              }
+            } finally {
+              if (!cancelled) setLiveStatus('connected');
+            }
+          });
+        }
+
         if (!cancelled && !loadedAutoload) {
           loadSample(SHOWCASE_SAMPLES[0], resBundle);
         }
@@ -275,6 +340,7 @@ export function App() {
       });
     return () => {
       cancelled = true;
+      eventSource?.close();
     };
   }, []);
 
@@ -350,6 +416,7 @@ export function App() {
         onSnapPreset={(preset) => setPresetRequest((prev) => ({ preset, seq: (prev?.seq ?? 0) + 1 }))}
         onOpenExport={() => setExportOpen(true)}
         hasGrid={Boolean(activeGrid)}
+        liveStatus={liveStatus}
       />
 
       <main className="relative flex flex-1 flex-col lg:flex-row min-h-0">
