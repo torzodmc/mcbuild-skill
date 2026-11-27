@@ -70,11 +70,27 @@ export type BlockMask =
 
 export type ZoneKind = 'room' | 'hallway' | 'stairwell' | 'farm_bay' | 'exterior';
 
+export type ZoneOpeningKind = 'door' | 'archway' | 'stair_entry' | 'stair_exit' | 'window';
+
+export interface ResolvedZoneOpening {
+  id: string;
+  pos: Vec3;
+  facing: HorizontalDir;
+  width: number;
+  height: number;
+  kind: ZoneOpeningKind;
+  connectsTo?: string;
+}
+
 export interface ResolvedZone {
   name: string;
   from: Vec3;
   to: Vec3;
   kind: ZoneKind;
+  floorY?: number;
+  parent?: string;
+  allowOverlap?: boolean;
+  openings?: ResolvedZoneOpening[];
 }
 
 export interface VoxelVolume {
@@ -162,6 +178,8 @@ export interface SpatialZoneStats {
   to: Vec3;
   reachableFloorTiles: number;
   darkSpawnTiles: number;
+  volume?: number;
+  nonAirBlocks?: number;
 }
 
 export interface SpatialSummary {

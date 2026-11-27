@@ -8,7 +8,7 @@ const REPO_ROOT = process.cwd();
 const BUNDLED_CLI = resolve(REPO_ROOT, 'scripts', 'mcbuild.mjs');
 const DIST_INDEX = resolve(REPO_ROOT, 'dist', 'index.html');
 
-describe('Bundled Skill CLI, Auto-Load Viewer & .bat Launcher (External Workspace)', () => {
+describe('Bundled Skill CLI, Auto-Load Viewer & Offline HTML Viewer (External Workspace)', () => {
   beforeAll(() => {
     if (!existsSync(BUNDLED_CLI) || !existsSync(DIST_INDEX)) {
       throw new Error(
@@ -17,7 +17,7 @@ describe('Bundled Skill CLI, Auto-Load Viewer & .bat Launcher (External Workspac
     }
   });
 
-  it('runs inspect, blocks, launcher (.bat), and autoload view server cleanly from a temp directory outside the repo', async () => {
+  it('runs inspect, blocks, launcher (HTML), and autoload view server cleanly from a temp directory outside the repo', async () => {
     const tempDir = mkdtempSync(join(tmpdir(), 'mcbuild-ext-'));
     const buildFile = join(tempDir, 'test-cottage.mcbuild.json');
     const sampleJson = readFileSync(
@@ -83,20 +83,22 @@ describe('Bundled Skill CLI, Auto-Load Viewer & .bat Launcher (External Workspac
       );
       expect(blocksOut).toContain('minecraft:amethyst_block');
 
-      // 3. launcher generates CRLF .bat pointing to %~dp0test-cottage.mcbuild.json
+      // 3. launcher generates standalone offline HTML viewer with embedded build
       const launcherOut = execFileSync(
         process.execPath,
         [BUNDLED_CLI, 'launcher', 'test-cottage.mcbuild.json'],
         { cwd: tempDir, encoding: 'utf8' }
       );
-      expect(launcherOut).toContain('view_test-cottage.bat');
+      expect(launcherOut).toContain('view_test-cottage.html');
+      expect(existsSync(join(tempDir, 'view_test-cottage.bat'))).toBe(false);
 
-      const batPath = join(tempDir, 'view_test-cottage.bat');
-      expect(existsSync(batPath)).toBe(true);
-      const batText = readFileSync(batPath, 'utf8');
-      expect(batText).toContain('\r\n');
-      expect(batText).toContain('%~dp0test-cottage.mcbuild.json');
-      expect(batText).toContain('mcbuild.mjs');
+      const htmlPath = join(tempDir, 'view_test-cottage.html');
+      expect(existsSync(htmlPath)).toBe(true);
+      const htmlText = readFileSync(htmlPath, 'utf8');
+      expect(htmlText).toContain('MCBuild 3D Studio -');
+      expect(htmlText).toContain('__MCBUILD_OFFLINE_ASSETS__');
+      expect(htmlText).toContain('__MCBUILD_EMBEDDED_BUILD__');
+      expect(htmlText).toContain('test-cottage.mcbuild.json');
 
       // 4. view --no-open serves Studio + autoload metadata & file over HTTP
       const child = spawn(

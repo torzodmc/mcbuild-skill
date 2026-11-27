@@ -1,4 +1,4 @@
-import type { CanonicalBlockState, LintIssue, ResolvedPlacement, Vec3 } from '../types.ts';
+import type { CanonicalBlockState, LintIssue, ResolvedPlacement, ResolvedZone, Vec3 } from '../types.ts';
 import type { SpatialLintResult } from '../linter/spatial-linter.ts';
 import type { SparseChunkGrid } from '../sparse-grid.ts';
 import { VoxelGrid, isAirName } from '../voxel-grid.ts';
@@ -1073,4 +1073,218 @@ export function renderFocusRegionPng(
     ...options,
     issues: shiftedIssues,
   });
+}
+
+/**
+ * Extracts distinct interior floor elevations from declared zones or walkable solid plane histograms.
+ */
+export function detectDistinctFloorYs(
+  grid: VoxelGrid,
+  zones?: Record<string, ResolvedZone>
+): number[] {
+  const ySet = new Set<number>();
+  if (zones) {
+    for (const z of Object.values(zones)) {
+      if (z.kind === 'room' || z.kind === 'hallway' || z.kind === 'stairwell') {
+        ySet.add(z.floorY ?? z.from[1]);
+      }
+    }
+  }
+  if (ySet.size > 0) {
+    return [...ySet].sort((a, b) => a - b);
+  }
+
+  // Fallback histogram of Y planes with abundant walkable head-clear air
+  const [sx, sy, sz] = grid.size;
+  const counts = new Int32Array(sy);
+  for (let y = 1; y < sy - 2; y++) {
+    for (let z = 1; z < sz - 1; z++) {
+      for (let x = 1; x < sx - 1; x++) {
+        if (!grid.isAir(x, y - 1, z) && isAirName(grid.getName(x, y, z)) && isAirName(grid.getName(x, y + 1, z))) {
+          counts[y]++;
+        }
+      }
+    }
+  }
+  const peak = Math.max(8, ...Array.from(counts));
+  const selected: number[] = [];
+  for (let y = 1; y < sy - 2; y++) {
+    if (counts[y] >= Math.max(10, Math.floor(peak * 0.25))) {
+      if (selected.length === 0 || y - selected[selected.length - 1] >= 3) {
+        selected.push(y);
+      }
+    }
+  }
+  return selected.length > 0 ? selected : [autoCutawayY(grid)];
+}
+
+/**
+ * Renders a crisp high-resolution annotated 2D top-down architectural floorplan at walkable floor level `floorY`.
+ */
+export function renderFloorPlanPng(
+  grid: VoxelGrid,
+  floorY: number,
+  options: {
+    buildName?: string;
+    zones?: Record<string, ResolvedZone>;
+    spatial?: SpatialLintResult;
+    issues?: LintIssue[];
+    showMarkers?: boolean;
+  } = {}
+): Uint8Array {
+  const width = 800;
+  const height = 800;
+  const canvas = new RgbaCanvas(width, height, [15, 21, 34, 255]);
+  const [sx, sy, sz] = grid.size;
+  const scale = Math.max(4, Math.min(36, Math.floor(Math.min((width - 48) / sx, (height - 84) / sz))));
+  const offX = Math.floor((width - sx * scale) * 0.5);
+  const offY = 48 + Math.floor((height - 64 - sz * scale) * 0.5);
+  const yFloorSlab = Math.max(0, floorY - 1);
+  const yWall = Math.min(sy - 1, floorY + 1);
+  const yFeet = Math.min(sy - 1, floorY);
+
+  for (let z = 0; z < sz; z++) {
+    for (let x = 0; x < sx; x++) {
+      const px = offX + x * scale;
+      const py = offY + z * scale;
+
+      const floorSt = grid.get(x, yFloorSlab, z);
+      if (!isAirName(floorSt.name)) {
+        const fi = getBlockColorInfo(floorSt);
+        canvas.fillRect(px, py, scale, scale, [fi.r, fi.g, fi.b, 145]);
+      }
+
+      const feetSt = grid.get(x, yFeet, z);
+      const wallSt = grid.get(x, yWall, z);
+      if (!isAirName(wallSt.name) && wallSt.name !== 'minecraft:torch' && !wallSt.name.endsWith('_lantern')) {
+        const wi = getBlockColorInfo(wallSt);
+        const factor = wallSt.name.endsWith('_door') ? 1.15 : 0.72;
+        const [r, g, b] = shadeRgb(wi.r, wi.g, wi.b, factor);
+        canvas.fillRect(px, py, scale, scale, [r, g, b, wi.alpha]);
+      } else if (!isAirName(feetSt.name)) {
+        const ki = getBlockColorInfo(feetSt);
+        canvas.fillRect(px, py, scale, scale, [ki.r, ki.g, ki.b, ki.alpha]);
+        if (feetSt.name.endsWith('_stairs')) {
+          canvas.drawRectOutline(px, py, scale, scale, [250, 204, 21, 210]);
+        }
+      }
+
+      // Highlight unreachable enclosed floor tiles softly
+      if (options.spatial && isAirName(feetSt.name) && !isAirName(floorSt.name)) {
+        const rIdx = grid.index(x, yFeet, z);
+        if (options.spatial.reachableMask[rIdx] === 1) {
+          canvas.fillRect(px, py, scale, scale, [56, 189, 248, 22]);
+        }
+      }
+    }
+  }
+
+  // Draw Zone Outlines & Labels matching floorY
+  if (options.zones) {
+    const palette: RgbaColor[] = [
+      [56, 189, 248, 230],
+      [52, 211, 153, 230],
+      [251, 146, 60, 230],
+      [192, 132, 252, 230],
+      [250, 204, 21, 230],
+    ];
+    let zIdx = 0;
+    for (const [zName, zone] of Object.entries(options.zones)) {
+      const fy = zone.floorY ?? zone.from[1];
+      if (floorY < zone.from[1] - 1 || (fy !== floorY && (floorY < zone.from[1] || floorY > zone.to[1]))) {
+        continue;
+      }
+      const col = palette[zIdx % palette.length];
+      zIdx++;
+      const zx = offX + zone.from[0] * scale;
+      const zy = offY + zone.from[2] * scale;
+      const zw = Math.max(4, (zone.to[0] - zone.from[0] + 1) * scale);
+      const zd = Math.max(4, (zone.to[2] - zone.from[2] + 1) * scale);
+      canvas.drawRectOutline(zx, zy, zw, zd, col);
+      const tag = zName.slice(0, 14);
+      canvas.fillRect(zx + 2, zy + 2, tag.length * 6 + 6, 11, [11, 15, 24, 220]);
+      canvas.drawText(zx + 5, zy + 4, tag, col, 1);
+
+      if (zone.openings) {
+        for (const op of zone.openings) {
+          const ox = offX + Math.round((op.pos[0] + 0.5) * scale);
+          const oz = offY + Math.round((op.pos[2] + 0.5) * scale);
+          canvas.fillRect(ox - 3, oz - 3, 7, 7, [34, 197, 94, 235]);
+        }
+      }
+    }
+  }
+
+  if (options.showMarkers !== false && options.issues) {
+    for (const iss of options.issues) {
+      if (!iss.pos) continue;
+      if (Math.abs(iss.pos[1] - floorY) > 3) continue;
+      const px = offX + Math.round((iss.pos[0] + 0.5) * scale);
+      const py = offY + Math.round((iss.pos[2] + 0.5) * scale);
+      drawMarkerDiamond(
+        canvas,
+        px,
+        py,
+        iss.severity === 'error' ? [244, 63, 94, 245] : [245, 158, 11, 235],
+        Math.max(4, Math.floor(scale * 0.45))
+      );
+    }
+  }
+
+  canvas.fillRect(0, 0, width, 36, [11, 15, 24, 255]);
+  canvas.drawText(
+    14,
+    12,
+    `${(options.buildName ?? 'BUILD').toUpperCase()} - FLOOR PLAN Y=${floorY}`,
+    [226, 236, 248, 255],
+    2
+  );
+  return canvas.toPng();
+}
+
+/**
+ * Renders separate high-resolution PNG files for exteriors, per-story floorplans, and cross-section (--split mode).
+ */
+export function renderSplitViewsPngs(
+  grid: VoxelGrid,
+  options: RenderOptions & { zones?: Record<string, ResolvedZone> } = {}
+): Array<{ filename: string; label: string; png: Uint8Array }> {
+  const out: Array<{ filename: string; label: string; png: Uint8Array }> = [];
+  const w = 800;
+  const h = 600;
+  const showMarkers = options.showMarkers !== false;
+
+  const isoAngles: Array<{ view: 'iso-se' | 'iso-sw' | 'iso-nw'; filename: string; label: string }> = [
+    { view: 'iso-se', filename: 'ext_iso_se.png', label: 'ISO SE (FRONT/RIGHT)' },
+    { view: 'iso-sw', filename: 'ext_iso_sw.png', label: 'ISO SW (FRONT/LEFT)' },
+    { view: 'iso-nw', filename: 'ext_iso_nw.png', label: 'ISO NW (REAR/LEFT)' },
+  ];
+  for (const a of isoAngles) {
+    const panel = renderIsoPanel(grid, w, h, a.view, grid.size[1] - 1, a.label, options.issues, showMarkers);
+    out.push({ filename: a.filename, label: a.label, png: panel.toPng() });
+  }
+
+  const topPanel = renderTopPlanPanel(grid, 800, 800, 'TOP PLAN', options.issues, showMarkers);
+  out.push({ filename: 'ext_top.png', label: 'TOP PLAN', png: topPanel.toPng() });
+
+  const midZ = Math.floor(grid.size[2] / 2);
+  const secPanel = renderSectionZPanel(grid, w, h, midZ, `SECTION Z=${midZ}`, options.issues, showMarkers);
+  out.push({ filename: `section_z${midZ}.png`, label: `SECTION Z=${midZ}`, png: secPanel.toPng() });
+
+  const floorYs = detectDistinctFloorYs(grid, options.zones);
+  for (const fy of floorYs) {
+    out.push({
+      filename: `floor_y${fy}.png`,
+      label: `FLOOR PLAN Y=${fy}`,
+      png: renderFloorPlanPng(grid, fy, {
+        buildName: options.buildName,
+        zones: options.zones,
+        spatial: options.spatial,
+        issues: options.issues,
+        showMarkers,
+      }),
+    });
+  }
+
+  return out;
 }

@@ -8,7 +8,7 @@ An AI-first Minecraft architecture and redstone engineering skill (`v2`) with a 
 
 | File | Intended Environment | How It Works |
 | :--- | :--- | :--- |
-| **[SKILL.md](SKILL.md)** | **Antigravity (`/mcbuild`), Claude Code, Cursor, Codex** | Full agentic skill using DSL `v1.1` (`vars`, `zones`, `compound_roof`, `clearance`, `mask.except`), `mcbuild check` QA + **visual PNG inspection**, and automatic `view_<build>.bat` generation with live hot-reload. |
+| **[SKILL.md](SKILL.md)** | **Antigravity (`/mcbuild`), Claude Code, Cursor, Codex** | Full agentic skill using DSL `v1.1` (`vars`, `zones`, `in_zone` border/shell locks, `.mcarea.json`, `compound_roof`, `clearance`, `mask.except`), `mcbuild check` + opt-in `--split` / `mcbuild snap` interior cameras, and standalone offline `view_<build>.html` generation. |
 | **[PROMPT_STANDALONE.md](PROMPT_STANDALONE.md)** | **Standalone Web Chatbots (ChatGPT, Gemini, Claude web)** | Copy-paste system prompt for environments **without** a terminal or CLI. Paste the JSON output into MCBuild Studio's **Blueprint** tab (or drag-and-drop the `.mcbuild.json` file). |
 
 ---
@@ -22,7 +22,7 @@ cd mcbuild-skill
 npm install
 npm run install:skill
 ```
-Or simply double-click **`Install-Antigravity-Skill.bat`**.
+Or simply run **`python install_skill.py`** (cross-platform, zero `.bat` files).
 
 This compiles the Browser 3D Studio (`dist/`), bundles the standalone CLI (`scripts/mcbuild.mjs`), and installs the self-contained `/mcbuild` skill into `%USERPROFILE%\.gemini\config\skills\mcbuild\`.
 
@@ -35,7 +35,7 @@ or:
 /mcbuild design an 8-slice overflow-proof automatic item sorter
 ```
 
-When the AI finishes running `check` and visually inspecting the rendered PNGs, it drops **`view_<name>.bat`** right next to the `.mcbuild.json`. **Double-click `view_<name>.bat`** to open your browser straight to the 3D Studio with:
+When the AI finishes running `check` and visually inspecting the rendered PNGs, it drops a self-contained offline **`view_<name>.html`** right next to the `.mcbuild.json`. **Open or double-click `view_<name>.html` in any browser** (completely offline, zero terminal required!) — or run `python launch_studio.py` for **Live SSE Hot-Reload** — to explore your build in 3D Studio with:
 - **Orbit**, **Fly**, and **Walk** (1.62m eye height, 0.6x1.8 collision, stair/slab step-up) cameras
 - **Live SSE Hot-Reload** (re-compiles automatically without resetting your camera when `.mcbuild.json` updates)
 - **Y-layer slicer** & **Build Pass** progression scrubber
@@ -48,8 +48,9 @@ When the AI finishes running `check` and visually inspecting the rendered PNGs, 
 ## CLI Commands
 
 ```bash
-node scripts/mcbuild.mjs check <file.mcbuild.json> [--no-render] [--no-launcher] [--png out.png]
-node scripts/mcbuild.mjs render <file.mcbuild.json> [-o out.png] [--views iso-se,iso-sw,iso-nw,top,cutaway-y4,section-z8]
+node scripts/mcbuild.mjs check <file.mcbuild.json> [--no-render] [--no-launcher] [--png out.png] [--split] [--out-dir <dir>]
+node scripts/mcbuild.mjs render <file.mcbuild.json> [-o out.png] [--views ...] [--split] [--out-dir <dir>]
+node scripts/mcbuild.mjs snap <file.mcbuild.json|.mcassembly.json|.litematic|.schem|.nbt> [--all-rooms] [--corners] [--all-stairs] [--all-floors] [--zone <id>] [--shot "pos=x,y,z dir=north"] [--out-dir <dir>]
 node scripts/mcbuild.mjs inspect <file.mcbuild.json> [--summary] [--slice-y 0,2,5] [--elevation]
 node scripts/mcbuild.mjs validate <file.mcbuild.json>
 node scripts/mcbuild.mjs materials <file.mcbuild.json|.litematic|.schem|.nbt> [--json]
@@ -57,7 +58,7 @@ node scripts/mcbuild.mjs import <file.litematic|.schem|.nbt> [-o out.mcbuild.jso
 node scripts/mcbuild.mjs export <file.mcbuild.json> -o <out.litematic|out.schem|out.nbt> [--mc-version 1.21.4]
 node scripts/mcbuild.mjs blocks <search-query>
 node scripts/mcbuild.mjs view [file.mcbuild.json|.mcassembly.json|.litematic|.schem|.nbt] [--port 4173]
-node scripts/mcbuild.mjs launcher <file.mcbuild.json|.mcassembly.json|.litematic|.schem|.nbt>
+node scripts/mcbuild.mjs launcher <file.mcbuild.json|.mcassembly.json|.litematic|.schem|.nbt> [-o view_<name>.html]
 ```
 
 ---
@@ -91,7 +92,7 @@ node scripts/mcbuild.mjs export <file.mcassembly.json> -o <out.litematic|out.sch
 
 ## Launch Studio Directly & Run Tests
 
-Double-click **[Launch-MCBuild-Studio.bat](Launch-MCBuild-Studio.bat)** or run:
+Run **`python launch_studio.py`** (cross-platform Windows/macOS/Linux, zero `.bat` files) or run:
 ```bash
 npm run dev
 npm test

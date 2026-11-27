@@ -18,10 +18,16 @@ export interface ProtectedAirEntry {
   enforce: 'block' | 'warn';
 }
 
+export interface ActiveClipBox {
+  min: Vec3;
+  max: Vec3;
+  zoneName: string;
+}
+
 export class CompileContext {
   readonly registry: BlockRegistry;
-  readonly palettes: Record<string, BlockSpec>;
-  readonly components: Record<string, ComponentDef>;
+  palettes: Record<string, BlockSpec>;
+  components: Record<string, ComponentDef>;
   /** Maps grid voxel index -> property keys explicitly specified by the author (protected from auto-state) */
   readonly explicitLocks = new Map<number, Set<string>>();
   /** Maps grid voxel index -> protected airspace reservation */
@@ -30,11 +36,17 @@ export class CompileContext {
   vars: Record<string, number> = {};
   /** Local coordinate origin added by enclosing in_zone op */
   originOffset: Vec3 = [0, 0, 0];
+  /** Optional world-coordinate clip box enforced inside boundary-locked in_zone/area blocks */
+  activeClip: ActiveClipBox | null = null;
+  /** Optional snapshot of structural shell/partition voxels locked against accidental overwrite */
+  shellLockedIndices: Set<number> | null = null;
   /** Resolved build zones for spatial QA & summary reporting */
   readonly resolvedZones: Record<string, ResolvedZone> = {};
   readonly warnings: LintIssue[] = [];
   private oobWarnCount = 0;
   private clearanceWarnCount = 0;
+  private boundaryErrorCount = 0;
+  private shellErrorCount = 0;
 
   constructor(
     registry: BlockRegistry,
@@ -169,6 +181,75 @@ export class CompileContext {
     return guard.enforce === 'block';
   }
 
+  snapshotShellLock(grid: VoxelVolume): Set<number> {
+    const locked = new Set<number>();
+    grid.forEachNonAir((_x, _y, _z, _st, idx) => {
+      locked.add(idx);
+    });
+    return locked;
+  }
+
+  private checkIsolationConstraints(
+    grid: VoxelVolume,
+    ix: number,
+    iy: number,
+    iz: number,
+    stateName: string,
+    mask: BlockMask | undefined,
+    opLabel: string
+  ): boolean {
+    if (this.activeClip) {
+      const { min, max, zoneName } = this.activeClip;
+      if (
+        ix < min[0] ||
+        ix > max[0] ||
+        iy < min[1] ||
+        iy > max[1] ||
+        iz < min[2] ||
+        iz > max[2]
+      ) {
+        if (this.boundaryErrorCount < 25) {
+          this.warnings.push({
+            severity: 'error',
+            code: 'ZONE_BOUNDARY_VIOLATION',
+            pos: [ix, iy, iz],
+            block: stateName,
+            message: `${opLabel} inside zone "${zoneName}" wrote ${stateName} outside clipped bounds [${min.join(',')}..${max.join(',')}] at [${ix}, ${iy}, ${iz}].`,
+            suggestion: 'Keep coordinates inside 0..$zw-1, 0..$zh-1, 0..$zd-1 or expand zone bounds.',
+          });
+        }
+        this.boundaryErrorCount++;
+        return true;
+      }
+    }
+
+    if (this.shellLockedIndices) {
+      const idx = grid.index(ix, iy, iz);
+      if (this.shellLockedIndices.has(idx) && !grid.isAir(ix, iy, iz)) {
+        if (mask === 'only_air') {
+          return true;
+        }
+        if (!(mask && typeof mask === 'object' && mask.only)) {
+          if (this.shellErrorCount < 25) {
+            const zoneLabel = this.activeClip?.zoneName ?? 'protected_zone';
+            this.warnings.push({
+              severity: 'error',
+              code: 'SHELL_BORDER_VIOLATION',
+              pos: [ix, iy, iz],
+              block: stateName,
+              message: `${opLabel} inside "${zoneLabel}" attempted to overwrite locked shell/partition block ${grid.getName(ix, iy, iz)} at [${ix}, ${iy}, ${iz}].`,
+              suggestion: 'Inset interior furnishings inside wall borders or use mask: "only_air".',
+            });
+          }
+          this.shellErrorCount++;
+          return true;
+        }
+      }
+    }
+
+    return false;
+  }
+
   placeSpec(
     grid: VoxelVolume,
     x: number,
@@ -190,6 +271,9 @@ export class CompileContext {
     }
 
     const parsed = this.resolveBlockSpec(spec, seed, ix, iy, iz);
+    if (this.checkIsolationConstraints(grid, ix, iy, iz, parsed.state.name, mask, opLabel)) {
+      return false;
+    }
     if (this.checkClearanceCollision(grid, ix, iy, iz, parsed.state.name, opLabel)) {
       return false;
     }
@@ -242,6 +326,9 @@ export class CompileContext {
     const iz = Math.round(z);
     if (!grid.inBounds(ix, iy, iz)) {
       this.recordOutOfBounds([ix, iy, iz], opLabel);
+      return false;
+    }
+    if (this.checkIsolationConstraints(grid, ix, iy, iz, state.name, mask, opLabel)) {
       return false;
     }
     if (this.checkClearanceCollision(grid, ix, iy, iz, state.name, opLabel)) {

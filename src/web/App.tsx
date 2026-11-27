@@ -2,7 +2,11 @@ import { useCallback, useEffect, useState } from 'react';
 import type { BuildStats, LintIssue, ResolvedZone, Vec3, VoxelVolume } from '../core/types.ts';
 import type { BlockRegistry } from '../core/registry/block-registry.ts';
 import { parseBuildBlueprint, type BuildBlueprint } from '../core/schema.ts';
-import { compileBlueprint, type CompiledBuild } from '../core/compiler/compile.ts';
+import {
+  compileBlueprint,
+  compileBlueprintWithAreasAsync,
+  type CompiledBuild,
+} from '../core/compiler/compile.ts';
 import { parseAssemblyBlueprint } from '../core/assembly/assembly-schema.ts';
 import { compileAssemblyAsync, type CompiledAssembly } from '../core/assembly/assembly-compiler.ts';
 import { lintPhysics } from '../core/linter/physics-linter.ts';
@@ -94,6 +98,22 @@ function runLinters(
   ];
 }
 
+interface EmbeddedOfflineBuild {
+  filename: string;
+  kind: 'json' | 'assembly' | 'litematic' | 'schem' | 'nbt';
+  content: string;
+  linkedFiles?: Record<string, unknown>;
+}
+
+function decodeBase64ToBytes(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes;
+}
+
 export function App() {
   const [bundle, setBundle] = useState<DeepslateResourcesBundle | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -105,6 +125,7 @@ export function App() {
   const [compiled, setCompiled] = useState<CompiledBuild | null>(null);
   const [compiledAssembly, setCompiledAssembly] = useState<CompiledAssembly | null>(null);
   const [activeWingId, setActiveWingId] = useState<string | null>(null);
+  const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
   const [importedGrid, setImportedGrid] = useState<{
     grid: VoxelGrid;
     name: string;
@@ -174,17 +195,29 @@ export function App() {
       ? compiledAssembly.placements.find((p) => p.id === activeWingId) ?? null
       : null;
 
+  const roomZonesList = compiled
+    ? Object.values(compiled.zones).filter(
+        (z) => z.kind === 'room' || z.kind === 'hallway' || z.kind === 'stairwell' || z.kind === 'exterior'
+      )
+    : [];
+  const selectedRoomZone =
+    compiled && activeRoomId ? compiled.zones[activeRoomId] ?? null : null;
+
   const compileAssemblyJsonText = useCallback(
     async (
       text: string,
       resBundle: DeepslateResourcesBundle | null = bundle,
-      preserveCamera = false
+      preserveCamera = false,
+      linkedFilesOverride?: Record<string, unknown>
     ) => {
       if (!resBundle) return;
       try {
         const parsedRaw = JSON.parse(text);
         const assembly = parseAssemblyBlueprint(parsedRaw);
         const res = await compileAssemblyAsync(assembly, resBundle.registry, async (relPath) => {
+          if (linkedFilesOverride && relPath in linkedFilesOverride) {
+            return linkedFilesOverride[relPath];
+          }
           const modResp = await fetch(
             `/__mcbuild_assembly_module?path=${encodeURIComponent(relPath)}`,
             { cache: 'no-store' }
@@ -197,6 +230,7 @@ export function App() {
         const maxGridY = Math.max(0, res.world.size[1] - 1);
         setImportedGrid(null);
         setCompiled(null);
+        setActiveRoomId(null);
         setCompiledAssembly(res);
         setCompileError(null);
         if (!preserveCamera) {
@@ -217,42 +251,74 @@ export function App() {
     [bundle]
   );
 
+  const applyCompiledBuild = useCallback(
+    (res: CompiledBuild, preserveCamera = false) => {
+      const maxGridY = Math.max(0, res.grid.size[1] - 1);
+      setImportedGrid(null);
+      setCompiledAssembly(null);
+      setActiveWingId(null);
+      setCompiled(res);
+      setCompileError(null);
+      if (!preserveCamera) {
+        setActiveRoomId(null);
+        setActivePassIndex(-1);
+        setSingleLayerMode(false);
+        setYRange([0, maxGridY]);
+        setHighlightPos(null);
+        setSelectedHit(null);
+        setBuildSeq((s) => s + 1);
+      } else {
+        setYRange(([lo, hi]) => [Math.min(lo, maxGridY), Math.min(hi, maxGridY)]);
+      }
+    },
+    []
+  );
+
   const compileJsonText = useCallback(
     (
       text: string,
       resBundle: DeepslateResourcesBundle | null = bundle,
-      preserveCamera = false
+      preserveCamera = false,
+      linkedFilesOverride?: Record<string, unknown>
     ) => {
       if (!resBundle) return;
       try {
         const parsedRaw = JSON.parse(text);
         if (parsedRaw && typeof parsedRaw === 'object' && 'modules' in parsedRaw && 'placements' in parsedRaw) {
-          void compileAssemblyJsonText(text, resBundle, preserveCamera);
+          void compileAssemblyJsonText(text, resBundle, preserveCamera, linkedFilesOverride);
           return;
         }
         const bp = parseBuildBlueprint(parsedRaw);
-        const res = compileBlueprint(bp, resBundle.registry, runLinters);
-        const maxGridY = Math.max(0, res.grid.size[1] - 1);
-        setImportedGrid(null);
-        setCompiledAssembly(null);
-        setActiveWingId(null);
-        setCompiled(res);
-        setCompileError(null);
-        if (!preserveCamera) {
-          setActivePassIndex(-1);
-          setSingleLayerMode(false);
-          setYRange([0, maxGridY]);
-          setHighlightPos(null);
-          setSelectedHit(null);
-          setBuildSeq((s) => s + 1);
-        } else {
-          setYRange(([lo, hi]) => [Math.min(lo, maxGridY), Math.min(hi, maxGridY)]);
+        if (bp.areaFiles && Object.keys(bp.areaFiles).length > 0) {
+          void compileBlueprintWithAreasAsync(
+            bp,
+            resBundle.registry,
+            async (relPath) => {
+              if (linkedFilesOverride && relPath in linkedFilesOverride) {
+                return linkedFilesOverride[relPath];
+              }
+              const areaResp = await fetch(
+                `/__mcbuild_area_file?path=${encodeURIComponent(relPath)}`,
+                { cache: 'no-store' }
+              );
+              if (!areaResp.ok) {
+                throw new Error(`Failed to fetch area file "${relPath}" (HTTP ${areaResp.status})`);
+              }
+              return areaResp.json();
+            },
+            runLinters
+          )
+            .then((res) => applyCompiledBuild(res, preserveCamera))
+            .catch((err) => setCompileError(err instanceof Error ? err.message : String(err)));
+          return;
         }
+        const res = compileBlueprint(bp, resBundle.registry, runLinters);
+        applyCompiledBuild(res, preserveCamera);
       } catch (err) {
         setCompileError(err instanceof Error ? err.message : String(err));
       }
     },
-    [bundle]
+    [applyCompiledBuild, bundle, compileAssemblyJsonText]
   );
 
   const loadSample = useCallback(
@@ -338,43 +404,63 @@ export function App() {
         setBundle(resBundle);
 
         let loadedAutoload = false;
+        const embedded = (
+          window as unknown as { __MCBUILD_EMBEDDED_BUILD__?: EmbeddedOfflineBuild | null }
+        ).__MCBUILD_EMBEDDED_BUILD__;
+        if (embedded && !cancelled) {
+          setSelectedSampleId('custom');
+          if (embedded.kind === 'assembly') {
+            setJsonSource(embedded.content);
+            await compileAssemblyJsonText(embedded.content, resBundle, false, embedded.linkedFiles);
+          } else if (embedded.kind === 'json') {
+            setJsonSource(embedded.content);
+            compileJsonText(embedded.content, resBundle, false, embedded.linkedFiles);
+          } else {
+            const buf = decodeBase64ToBytes(embedded.content);
+            loadBinarySchematicBuffer(buf, embedded.filename, embedded.kind, resBundle);
+          }
+          loadedAutoload = true;
+        }
+
         let autoloadMeta: {
           hasFile: boolean;
           filename: string | null;
           kind: 'json' | 'assembly' | 'litematic' | 'schem' | 'nbt' | null;
         } | null = null;
-        try {
-          const metaResp = await fetch('/__mcbuild_autoload_meta', { cache: 'no-store' });
-          if (metaResp.ok) {
-            const meta = (await metaResp.json()) as {
-              hasFile: boolean;
-              filename: string | null;
-              kind: 'json' | 'assembly' | 'litematic' | 'schem' | 'nbt' | null;
-            };
-            autoloadMeta = meta;
-            if (meta.hasFile && meta.filename && meta.kind) {
-              const fileResp = await fetch('/__mcbuild_autoload_file', { cache: 'no-store' });
-              if (fileResp.ok && !cancelled) {
-                if (meta.kind === 'assembly') {
-                  const text = await fileResp.text();
-                  setSelectedSampleId('custom');
-                  setJsonSource(text);
-                  await compileAssemblyJsonText(text, resBundle);
-                } else if (meta.kind === 'json') {
-                  const text = await fileResp.text();
-                  setSelectedSampleId('custom');
-                  setJsonSource(text);
-                  await compileJsonText(text, resBundle);
-                } else {
-                  const buf = new Uint8Array(await fileResp.arrayBuffer());
-                  loadBinarySchematicBuffer(buf, meta.filename, meta.kind, resBundle);
+        if (!loadedAutoload) {
+          try {
+            const metaResp = await fetch('/__mcbuild_autoload_meta', { cache: 'no-store' });
+            if (metaResp.ok) {
+              const meta = (await metaResp.json()) as {
+                hasFile: boolean;
+                filename: string | null;
+                kind: 'json' | 'assembly' | 'litematic' | 'schem' | 'nbt' | null;
+              };
+              autoloadMeta = meta;
+              if (meta.hasFile && meta.filename && meta.kind) {
+                const fileResp = await fetch('/__mcbuild_autoload_file', { cache: 'no-store' });
+                if (fileResp.ok && !cancelled) {
+                  if (meta.kind === 'assembly') {
+                    const text = await fileResp.text();
+                    setSelectedSampleId('custom');
+                    setJsonSource(text);
+                    await compileAssemblyJsonText(text, resBundle);
+                  } else if (meta.kind === 'json') {
+                    const text = await fileResp.text();
+                    setSelectedSampleId('custom');
+                    setJsonSource(text);
+                    compileJsonText(text, resBundle);
+                  } else {
+                    const buf = new Uint8Array(await fileResp.arrayBuffer());
+                    loadBinarySchematicBuffer(buf, meta.filename, meta.kind, resBundle);
+                  }
+                  loadedAutoload = true;
                 }
-                loadedAutoload = true;
               }
             }
+          } catch {
+            // Standard static hosting without CLI autoload server
           }
-        } catch {
-          // Standard static hosting without CLI autoload server
         }
 
         if (loadedAutoload && autoloadMeta?.filename && autoloadMeta?.kind && typeof EventSource !== 'undefined') {
@@ -577,6 +663,68 @@ export function App() {
                   className="ml-1 rounded bg-emerald-500 px-2 py-0.5 font-semibold text-slate-950 hover:bg-emerald-400"
                 >
                   Walk Here
+                </button>
+              )}
+            </div>
+          )}
+
+          {!compiledAssembly && compiled && roomZonesList.length > 0 && (
+            <div className="absolute top-12 left-3 z-20 flex max-w-[75%] flex-wrap items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900/90 px-2.5 py-1.5 text-[11px] backdrop-blur-md">
+              <span className="font-semibold text-sky-300">
+                Rooms ({roomZonesList.length}):
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveRoomId(null);
+                  setSingleLayerMode(false);
+                  setYRange([0, Math.max(0, compiled.grid.size[1] - 1)]);
+                  ctrl?.snapCamera('iso');
+                }}
+                className={`rounded px-2 py-0.5 font-medium transition ${
+                  activeRoomId === null
+                    ? 'bg-sky-500/20 text-sky-200 border border-sky-500/40'
+                    : 'text-slate-300 hover:bg-slate-800'
+                }`}
+              >
+                All Build
+              </button>
+              {roomZonesList.slice(0, 12).map((zn) => (
+                <button
+                  key={zn.name}
+                  type="button"
+                  onClick={() => {
+                    setActiveRoomId(zn.name);
+                    const fy = zn.floorY ?? zn.from[1];
+                    setSingleLayerMode(false);
+                    setYRange([
+                      Math.max(0, fy - 1),
+                      Math.min(compiled.grid.size[1] - 1, zn.to[1]),
+                    ]);
+                    ctrl?.focusBox(zn.from, zn.to, false);
+                  }}
+                  className={`rounded px-2 py-0.5 font-mono transition ${
+                    activeRoomId === zn.name
+                      ? 'bg-sky-500/25 text-sky-200 border border-sky-500/40'
+                      : 'text-slate-300 hover:bg-slate-800'
+                  }`}
+                  title={`${zn.kind} (Y=${zn.floorY ?? zn.from[1]}..${zn.to[1]})`}
+                >
+                  {zn.name}
+                </button>
+              ))}
+              {selectedRoomZone && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCameraMode('walk');
+                    setSingleLayerMode(false);
+                    setYRange([0, Math.max(0, compiled.grid.size[1] - 1)]);
+                    ctrl?.focusBox(selectedRoomZone.from, selectedRoomZone.to, true);
+                  }}
+                  className="ml-1 rounded bg-emerald-500 px-2 py-0.5 font-semibold text-slate-950 hover:bg-emerald-400"
+                >
+                  Walk Inside
                 </button>
               )}
             </div>

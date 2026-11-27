@@ -225,12 +225,17 @@ describe('/mcbuild-large End-to-End Pipeline & CLI/SSE Verification', () => {
     expect(liteNbt.root.getCompound('Regions').has('bay_a')).toBe(true);
     expect(liteNbt.root.getCompound('Regions').has('bay_b')).toBe(true);
 
-    // launcher
+    // launcher (standalone offline HTML viewer, zero .bat files)
     execFileSync(process.execPath, [cliScript, 'launcher', assemblyPath], {
       cwd: workDir,
       stdio: 'pipe',
     });
-    expect(existsSync(join(projectDir, 'view_test-manor.bat'))).toBe(true);
+    const htmlPath = join(projectDir, 'view_test-manor.html');
+    expect(existsSync(htmlPath)).toBe(true);
+    expect(existsSync(join(projectDir, 'view_test-manor.bat'))).toBe(false);
+    const htmlContent = readFileSync(htmlPath, 'utf8');
+    expect(htmlContent).toContain('__MCBUILD_EMBEDDED_BUILD__');
+    expect(htmlContent).toContain('modules/bay.mcbuild.json');
 
     // Live SSE view server verification
     const port = await getFreePort();

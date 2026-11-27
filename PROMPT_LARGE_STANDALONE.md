@@ -30,8 +30,9 @@ STAGE 2 — MODULE DEEP BUILD (write ONE module `.mcbuild.json` at a time):
 
 STAGE 3 — VERIFICATION INSTRUCTIONS FOR THE USER:
 Tell the user to run:
-1. `mcbuild check <slug>.mcassembly.json` — verifies every module (physics, sky-leaks, dark spots, redstone) AND cross-module socket alignment, seams, overlaps, and bounds, then renders `<slug>_preview.png` and creates `view_<slug>.bat`.
+1. `mcbuild check <slug>.mcassembly.json` — verifies every module (physics, sky-leaks, dark spots, redstone) AND cross-module socket alignment, seams, overlaps, and bounds, then renders `<slug>_preview.png` and creates clickable offline `view_<slug>.html`.
 2. `mcbuild render <slug>.mcassembly.json --focus <placementId> -o focus.png` — inspects any hero wing up close.
-3. `mcbuild export <slug>.mcassembly.json -o <slug>.litematic` — exports a native multi-region `.litematic` with zero empty courtyard air bloat.
-4. Double-click `view_<slug>.bat` to inspect the Wing Switcher, First-Person Walk mode, and Live SSE Hot-Reload in MCBuild 3D Studio.
+3. `mcbuild snap <slug>.mcassembly.json --shot "pos=x,y,z dir=north" --out-dir snaps` — optionally renders eye-level 3D interior perspectives when inspecting tight courtyards or multi-story halls.
+4. `mcbuild export <slug>.mcassembly.json -o <slug>.litematic` — exports a native multi-region `.litematic` with zero empty courtyard air bloat.
+5. Open or double-click `view_<slug>.html` in any browser (works completely offline, or run `python launch_studio.py` for Live SSE Hot-Reload) to explore Wing Switcher, First-Person Walk mode, and Y-Slice.
 ```

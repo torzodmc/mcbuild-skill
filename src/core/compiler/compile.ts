@@ -3,10 +3,17 @@ import type {
   LintIssue,
   RawBlocksJson,
   ResolvedZone,
+  ResolvedZoneOpening,
   Vec3,
   VoxelVolume,
 } from '../types.ts';
-import type { BuildBlueprint, BuildOp, ResolvedOp } from '../schema.ts';
+import {
+  parseAreaBlueprint,
+  type AreaBlueprint,
+  type BuildBlueprint,
+  type BuildOp,
+  type ResolvedOp,
+} from '../schema.ts';
 import { evalIntExpr, evalNumExpr, resolveVec3Expr } from '../expr.ts';
 import { BlockRegistry } from '../registry/block-registry.ts';
 import { VoxelGrid } from '../voxel-grid.ts';
@@ -371,11 +378,16 @@ export type ExternalLinterFn = (
   zones?: Record<string, ResolvedZone>
 ) => LintIssue[];
 
+export interface CompileBlueprintOptions {
+  includePassSnapshots?: boolean;
+  loadedAreas?: Record<string, AreaBlueprint>;
+}
+
 export function compileBlueprint(
   blueprint: BuildBlueprint,
   registryOrJson: BlockRegistry | RawBlocksJson,
   extraLinter?: ExternalLinterFn,
-  options?: { includePassSnapshots?: boolean }
+  options?: CompileBlueprintOptions
 ): CompiledBuild {
   const includeSnapshots = options?.includePassSnapshots !== false;
   const registry =
@@ -396,11 +408,25 @@ export function compileBlueprint(
     const f = resolveVec3Expr(zDef.from, resolvedVars);
     const t = resolveVec3Expr(zDef.to, resolvedVars);
     const b = normalizeBoxBounds(f, t);
+    const floorY = zDef.floorY !== undefined ? evalIntExpr(zDef.floorY, resolvedVars) : undefined;
+    const openings: ResolvedZoneOpening[] | undefined = zDef.openings?.map((op) => ({
+      id: op.id,
+      pos: resolveVec3Expr(op.pos, resolvedVars),
+      facing: op.facing,
+      width: op.width,
+      height: op.height,
+      kind: op.kind,
+      connectsTo: op.connectsTo,
+    }));
     resolvedZones[zName] = {
       name: zName,
       from: [b.minX, b.minY, b.minZ],
       to: [b.maxX, b.maxY, b.maxZ],
       kind: zDef.kind ?? 'room',
+      floorY,
+      parent: zDef.parent,
+      allowOverlap: zDef.allowOverlap,
+      openings,
     };
   }
 
@@ -427,6 +453,73 @@ export function compileBlueprint(
         description: pass.description,
         grid: snap,
       });
+    }
+  }
+
+  // Execute modular area files (.mcarea.json) if loaded, enforcing zone clip & shell protection
+  const loadedAreas = options?.loadedAreas;
+  if (loadedAreas) {
+    const orderedKeys = blueprint.areaFiles
+      ? Object.keys(blueprint.areaFiles)
+      : Object.keys(loadedAreas);
+    const seen = new Set<string>();
+    const allKeys = [...orderedKeys, ...Object.keys(loadedAreas).filter((k) => !orderedKeys.includes(k))];
+
+    for (let aIdx = 0; aIdx < allKeys.length; aIdx++) {
+      const areaKey = allKeys[aIdx];
+      if (seen.has(areaKey)) continue;
+      seen.add(areaKey);
+      const areaBp = loadedAreas[areaKey];
+      if (!areaBp) continue;
+
+      const prevVars = ctx.vars;
+      const prevPalettes = ctx.palettes;
+      const prevComponents = ctx.components;
+
+      const areaVars: Record<string, number> = { ...prevVars };
+      for (const [k, rawExpr] of Object.entries(areaBp.vars ?? {})) {
+        const clean = k.startsWith('$') ? k.slice(1) : k;
+        areaVars[clean] = evalNumExpr(rawExpr, areaVars);
+      }
+
+      ctx.vars = areaVars;
+      ctx.palettes = { ...prevPalettes, ...areaBp.palettes };
+      ctx.components = { ...prevComponents, ...areaBp.components };
+
+      try {
+        for (let apIdx = 0; apIdx < areaBp.passes.length; apIdx++) {
+          const areaPass = areaBp.passes[apIdx];
+          const passSeed = (((aIdx + 1) * 131 + apIdx + 1) * 0x9e3779b9) >>> 0;
+          executeInZoneOp(
+            grid,
+            {
+              op: 'in_zone',
+              zone: areaBp.zone || areaKey,
+              ops: areaPass.ops,
+              clip: areaBp.clip,
+              protectShell: areaBp.protectShell,
+              protectOpenings: areaBp.protectOpenings,
+            },
+            ctx,
+            passSeed,
+            executeOpList
+          );
+
+          if (includeSnapshots) {
+            const snap = grid.clone();
+            resolveAutoStates(snap, ctx.explicitLocks, registry);
+            passSnapshots.push({
+              id: `${areaKey}:${areaPass.id}`,
+              description: areaPass.description,
+              grid: snap,
+            });
+          }
+        }
+      } finally {
+        ctx.vars = prevVars;
+        ctx.palettes = prevPalettes;
+        ctx.components = prevComponents;
+      }
     }
   }
 
@@ -457,4 +550,38 @@ export function compileBlueprint(
     issues,
     stats,
   };
+}
+
+export function compileBlueprintWithAreasSync(
+  blueprint: BuildBlueprint,
+  registryOrJson: BlockRegistry | RawBlocksJson,
+  loadAreaSync: (relPath: string) => unknown,
+  extraLinter?: ExternalLinterFn,
+  options?: Omit<CompileBlueprintOptions, 'loadedAreas'>
+): CompiledBuild {
+  const loadedAreas: Record<string, AreaBlueprint> = {};
+  for (const [key, relPath] of Object.entries(blueprint.areaFiles ?? {})) {
+    loadedAreas[key] = parseAreaBlueprint(loadAreaSync(relPath));
+  }
+  return compileBlueprint(blueprint, registryOrJson, extraLinter, {
+    ...options,
+    loadedAreas,
+  });
+}
+
+export async function compileBlueprintWithAreasAsync(
+  blueprint: BuildBlueprint,
+  registryOrJson: BlockRegistry | RawBlocksJson,
+  loadAreaAsync: (relPath: string) => Promise<unknown>,
+  extraLinter?: ExternalLinterFn,
+  options?: Omit<CompileBlueprintOptions, 'loadedAreas'>
+): Promise<CompiledBuild> {
+  const loadedAreas: Record<string, AreaBlueprint> = {};
+  for (const [key, relPath] of Object.entries(blueprint.areaFiles ?? {})) {
+    loadedAreas[key] = parseAreaBlueprint(await loadAreaAsync(relPath));
+  }
+  return compileBlueprint(blueprint, registryOrJson, extraLinter, {
+    ...options,
+    loadedAreas,
+  });
 }

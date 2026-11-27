@@ -1,6 +1,6 @@
 ---
 name: mcbuild
-description: Use whenever the user invokes /mcbuild or asks to design or build any Minecraft structure, house, castle, tower, organic statue, farm, item sorter, or redstone contraption. Writes a parametric v1.1 .mcbuild.json blueprint with vars/zones, compiles & lints via mcbuild check (1x2 walkability, sky-leak, block-light, redstone & physics QA), visually inspects the rendered 6-panel PNG contact sheet via read_file, and generates a click-to-view .bat launcher with Live SSE Hot-Reload and First-Person Walk mode in the built-in 3D Studio.
+description: Use whenever the user invokes /mcbuild or asks to design or build any Minecraft structure, house, castle, tower, organic statue, farm, item sorter, or redstone contraption. Supports interior area partitioning (`zones`, `in_zone` clip/shell locks, optional `areaFiles`), compiles & lints via `mcbuild check` (1x2 walkability, staircase bottom/top endpoints, room entrances, sky-leaks, block-light, redstone & physics QA), visually inspects rendered PNGs via `read_file` (with opt-in `--split` floorplans and `mcbuild snap` eye-level 3D perspective cameras), and generates a standalone clickable offline `view_<slug>.html` viewer paired with `launch_studio.py` (zero `.bat` files).
 ---
 
 # MCBuild Architect Skill (`v2`)
@@ -17,13 +17,16 @@ You design and verify build-ready Minecraft structures using the bundled **MCBui
 
 Follow this closed-loop engineering cycle for **every** build:
 
-### 1. Plan Architecture, Proportions & Zones
+### 1. Plan Architecture, Proportions & Interior Area Partitioning
 1. Choose `meta.mode`: `"aesthetic"`, `"technical"`, or `"hybrid"` and check `meta.size` (`[W, H, D]`) leaves `>= 1–2` margin around overhangs/plinths.
 2. Verify authentic block IDs using `node "<MCBUILD_CLI>" blocks <query>` whenever unsure about a 1.21.4 block name or state property.
-3. Parameterize dimensions in top-level **`vars`** (e.g., `"w": 14, "h": 11, "d": 12`) and define **`zones`** (`"room"`, `"hallway"`, `"stairwell"`, `"farm_bay"`, `"exterior"`) so interior layouts stay legible and spatially verified.
+3. Parameterize dimensions in top-level **`vars`** (e.g., `"w": 14, "h": 11, "d": 12`) and partition multi-room or multi-story builds into explicit **`zones`** (`"room"`, `"hallway"`, `"stairwell"`, `"farm_bay"`, `"exterior"`) with `"floorY"`, optional `"parent"`, `"allowOverlap": false`, and `"openings": [{ "pos": [...], "kind": "door"|"archway"|"stairway"|"window" }]`.
+   - For complex buildings with many distinct rooms, you may also store per-area ops in separate **`areas/<room>.mcarea.json`** files referenced by top-level `"areaFiles": { "<zoneName>": "areas/<room>.mcarea.json" }`.
+   - Use **`in_zone`** with `"clip": "interior"` (or `"bounds"`), `"protectShell": true`, and `"protectOpenings": true` when working inside an individual room/floor so interior edits NEVER clip neighboring rooms or punch through exterior walls, floor decks, stairwells, or doorways!
+   - **Creative Freedom:** Interior furnishing/detail minimums are **never forced** by the linter — keep decoration levels aligned with the user's request while clean room partitioning guarantees connected, bug-free interiors.
 
 ### 2. Write `<slug>.mcbuild.json` (`version: "1.1"`)
-Author the build cleanly in structured passes (`1_foundation`, `2_structure_and_roof`, `3_stairs_openings_and_windows`, `4_interior_lighting_and_decor`, `5_landscaping_or_redstone`) in the current working directory.
+Author the build cleanly in structured passes (`1_foundation_and_plinth`, `2_shell_floors_stairs_and_roof`, `3_doors_windows_and_lighting`, `4_interior_areas_by_in_zone`, `5_landscaping_or_redstone`) in the current working directory.
 
 ### 3. Compile, QA Lint & Render Preview PNG (`mcbuild check`)
 Run:
@@ -31,27 +34,34 @@ Run:
 node "<MCBUILD_CLI>" check <slug>.mcbuild.json
 ```
 This single command:
-1. Compiles the blueprint and runs **Physics**, **Redstone**, and **Spatial QA** linters.
+1. Compiles the blueprint (and any linked `areaFiles`) and runs **Physics**, **Redstone**, and **Spatial QA** linters.
 2. Prints compact build & zone stats (`reachableTiles`, `skyLeaks`, `blockedWindows`, `darkClusters`, `unreachableRooms`) plus exact issue coordinates.
-3. Renders a **6-panel `1280x860` contact sheet** (`<slug>_preview.png` beside your file):
+3. Renders the default **6-panel `1280x860` contact sheet** (`<slug>_preview.png` beside your file):
    - `ISO SE`, `ISO SW`, `ISO NW` exteriors
    - `TOP PLAN` height-shaded roof plan
    - `INTERIOR CUTAWAY Y<=...` floor-level cutaway showing interior walls, doors, stairs, lighting, and rooms
    - `SECTION Z=...` vertical cross-section showing stair slopes, ceilings, roof framing, and multi-floor alignment
    - Magenta diamonds highlight `error` locations; Amber diamonds highlight `warning` locations.
-4. Generates `view_<slug>.bat` automatically when `errors === 0`.
+4. Generates a standalone offline clickable **`view_<slug>.html`** viewer (self-contained single HTML file, zero `.bat` files) when `errors === 0`.
 
-### 4. Visual Inspection (`read_file` on `<slug>_preview.png`) — **MANDATORY**
+### 4. Visual Inspection (`read_file` on PNGs) & Opt-In Multi-Angle / Interior Cameras
 **ALWAYS call `read_file` on `<slug>_preview.png` before declaring success!** Never trust metrics blindly when you can inspect all 6 views directly:
 - Inspect rooflines & valleys (no floating slabs, no jagged overlaps, no open gable pinholes).
-- Inspect interior cutaway & cross-section (every floor reachable, stair landings clear, rooms well-lit and furnished, windows clear of bookshelf/wall obstructions, foundations hollow inside).
-- Inspect custom slice details if needed with `--slice-y` or `--views iso-ne,cutaway-y9` (`render` / `inspect` share one global consistent ASCII symbol map across slices).
+- Inspect interior cutaway & cross-section (every floor reachable, stair bottom approaches & top landings clear, rooms connected, foundations hollow inside).
+- **Opt-In Interior Multi-PNG & Eye-Level 3D Camera Inspection (ONLY run when you want a closer look inside specific rooms, floors, or stairs — keep default `check` single-PNG otherwise!):**
+  - Separate multi-PNG exterior + per-story annotated floorplans (`floor_y*.png`):
+    `node "<MCBUILD_CLI>" check <slug>.mcbuild.json --split [--out-dir <dir>]`
+  - Pure-Node **3D Eye-Level Interior Perspective Camera (`mcbuild snap`)**:
+    `node "<MCBUILD_CLI>" snap <slug>.mcbuild.json --all-rooms --corners --all-stairs --all-floors --out-dir <dir>`
+    or target individual rooms / exact coordinates looking in any direction:
+    `node "<MCBUILD_CLI>" snap <slug>.mcbuild.json --zone kitchen --shot "pos=9,3.6,12 dir=north pitch=-8 fov=88 out=kitchen_view.png"`
+    Call `read_file` on whichever PNGs you need to verify sightlines, staircases, or furnishings, and clean up temporary snap folders if desired afterward.
 
 ### 5. Iterate Until Clean (`0 errors`, `skyLeaks=0`, clean PNG visuals)
-Fix any diagnostic or visual flaw in `<slug>.mcbuild.json`, re-run `check`, and re-open `<slug>_preview.png` with `read_file` until clean. Remove `<slug>_preview.png` ONLY if you want a tidy folder afterward — or keep it if helpful; **`<slug>.mcbuild.json`** and **`view_<slug>.bat`** are your final deliverables.
+Fix any diagnostic or visual flaw in `<slug>.mcbuild.json`, re-run `check`, and re-open `<slug>_preview.png` (and any requested `snap` PNGs) with `read_file` until clean. Remove `<slug>_preview.png` ONLY if you want a tidy folder afterward — **`<slug>.mcbuild.json`** and **`view_<slug>.html`** are your final deliverables.
 Explain briefly to the user:
 - Final block count, Survival materials highlight (`materials`), and spatial QA status (`0 errors`, `0 leaks`).
-- Double-click **`view_<slug>.bat`** to launch the 3D Studio in their browser (with **Orbit**, **Fly**, **First-Person Walk** (`Walk` + WASD + Space jump), **Live Hot-Reload**, Layer/Pass slider, and 1-click **Export Schematic** for `.litematic`, `.schem`, or `.nbt`).
+- Open or double-click **`view_<slug>.html`** directly in any browser (works completely offline with **Orbit**, **Fly**, **First-Person Walk** (`Walk` + WASD + Space jump), **Rooms & Walk Inside** zone jump bar, Layer/Pass slider, and 1-click **Export Schematic** for `.litematic`, `.schem`, or `.nbt`), OR run `python "<skill-dir>/launch_studio.py" "<slug>.mcbuild.json"` for **Live SSE Hot-Reload** during edits.
 
 ---
 
@@ -73,8 +83,16 @@ Explain briefly to the user:
   },
   "vars": { "floorY": 1, "wingW": 11, "wallH": 5 },
   "zones": {
-    "main_hall": { "kind": "room", "from": [3, 1, 3], "to": ["3 + $wingW", 5, 11] }
+    "foyer": {
+      "kind": "hallway", "floorY": 1, "from": [3, 1, 9], "to": [7, 5, 13],
+      "openings": [{ "pos": [5, 1, 9], "kind": "door", "connect": "main_hall" }]
+    },
+    "main_hall": {
+      "kind": "room", "floorY": 1, "from": [3, 1, 3], "to": ["3 + $wingW", 5, 9],
+      "openings": [{ "pos": [5, 1, 9], "kind": "door", "connect": "foyer" }]
+    }
   },
+  "areaFiles": { "optional_split_room": "areas/study.mcarea.json" },
   "palettes": {
     "$wall": [{ "block": "stone_bricks", "weight": 70 }, { "block": "cracked_stone_bricks", "weight": 30 }],
     "$roof": "deepslate_tile_stairs"
@@ -84,9 +102,11 @@ Explain briefly to the user:
 }
 ```
 
-### Expressions, Zones, Masks & Clearance (Universal v1.1 Power)
+### Expressions, Zones, Border Locks & Clearance (Universal v1.1 Power)
 - **Arithmetic Expressions (`vars` & `Vec3Expr`/`IntExpr`):** Any `[x, y, z]` coordinate or `count`/`height`/`steps` may be a safe formula string using `$var` identifiers (`floor`, `ceil`, `round`, `abs`, `min`, `max`, `+ - * / %`), e.g. `["$wingW - 1", "$floorY + $wallH", "floor($d / 2)"]`. Zero `eval`.
-- **`in_zone` Scoping:** `{ "op": "in_zone", "zone": "main_hall", "ops": [...] }` shifts coordinates inside `ops` relative to `zone.from` and automatically binds `$zw`, `$zh`, `$zd`, `$zcx`, `$zcz`.
+- **`in_zone` With Automatic Border & Shell Protection:**
+  `{ "op": "in_zone", "zone": "main_hall", "clip": "interior", "protectShell": true, "protectOpenings": true, "ops": [...] }`
+  Shifts coordinates relative to `zone.from`, binds `$zw`, `$zh`, `$zd`, `$zcx`, `$zcz`, clips interior writes cleanly within the zone (`"interior"` or `"bounds"`, raising `ZONE_BOUNDARY_VIOLATION` on out-of-bounds writes unless `"clip": "none"`), and freezes existing perimeter shell blocks & declared doorways (`SHELL_BORDER_VIOLATION`)!
 - **Negative Masks (`mask.except`):** Protect key architectural blocks when carving or infilling:
   `"mask": { "except": ["$roof", "stripped_spruce_log", "oak_door"] }` (supports both palette refs like `"$roof"` and vanilla IDs). `"mask": "only_air"` or `{ "only": [...] }` are also supported.
 - **Airspace Reservation (`clearance`):** `{ "op": "clearance", "from": [...], "to": [...], "label": "entry", "enforce": "block" }` warns and blocks accidental later writes inside hallways/doorways/stairwells.
@@ -122,15 +142,15 @@ Explain briefly to the user:
 - `bed`, `double_chest`, `sign`, `container`.
 
 ### Redstone & Composition Ops
-- `redstone_line`, `repeater`, `comparator`, `observer`, `piston`, `hopper_chain`, `water_stream`.
+- `redstone_component` (`kind`: `"repeater" | "comparator" | "observer" | "piston" | "sticky_piston" | "dispenser" | "dropper" | "hopper" | "crafter" | "copper_bulb"`), wire `"redstone_wire"` / `"redstone_torch"` via `set`/`line`/`box`, `hopper_chain`, `water_stream`.
 - `place` (`rotate`: `0|90|180|270`, `mirror`: `'x'|'z'`), `repeat`, `polar_repeat`, `mirror`, `replace`, `scatter`.
 
 ---
 
 ## Architecture & Redstone Golden Rules
-1. **Hollow Plinths & Reachable Rooms:** Never fill a solid foundation slab above the lowest interior floor Y without carving or keeping `height: 1` for floor + `hollow: true` for raised stone plinths. Every interior door needs clear `1x2` standing space both outside and inside.
-2. **Staircases Before/Through Floor Decks:** Place floor decks BEFORE `spiral_stairs`/`stairs_run`, or pass `floors: [y0, y1]` to `spiral_stairs` so stair headroom automatically carves clean stairwell openings and protects airspace via `protectClearance`.
-3. **Unblocked Windows & Survival Lighting:** Keep air on the interior face of every `glass_pane` (never slap bookshelves directly over window panes) and illuminate every enclosed room/basement/attic with `lantern`, `torch`, `soul_lantern`, or lit candles so `darkClusters === 0`.
+1. **Partition Multi-Room Interiors Cleanly:** Define non-overlapping `zones` (`room`, `hallway`, `stairwell`) with `floorY` & `openings`, and isolate room detailing via `in_zone` (`clip: "interior"`, `protectShell: true`, `protectOpenings: true`) or `areaFiles`. Linter enforces `ZONE_OVERLAP`, `ZONE_BOUNDARY_VIOLATION`, `SHELL_BORDER_VIOLATION`, `UNREACHABLE_ROOM`, and `OPENING_BLOCKED` — never forced furniture quotas.
+2. **Staircases Endpoints & Clearances:** Ensure BOTH bottom entry approach AND top exit landing of every staircase have unobstructed `1x2` standing space (`STAIR_BOTTOM_UNREACHABLE` / `STAIR_TOP_BLOCKED`). Place floor decks BEFORE `spiral_stairs`/`stairs_run`, and pass `floors: [y0, y1]` on `spiral_stairs` with `protectClearance: true`.
+3. **Hollow Plinths, Unblocked Windows & Lighting:** Keep raised foundations hollow below interior floors (`height: 1` slab / `hollow: true`), keep air inside `glass_pane` windows, and light every enclosed room/basement/attic (`lantern`, `torch`, `soul_lantern`, lit candles) so `darkClusters === 0`.
 4. **Redstone Safety:** Keep `redstone_wire` runs `<= 15` blocks between repeaters/sources, keep `water`/`lava` strictly separated from `redstone_wire`/`repeater`/`comparator`/`redstone_torch`, and place adjacent `comparator` blocks beside 2-hopper Etho clocks.
 
 ---
@@ -138,4 +158,5 @@ Explain briefly to the user:
 ## Other Useful CLI Tools
 - `node "<MCBUILD_CLI>" materials <file.mcbuild.json|.litematic> [--json]` — Full Survival material list with stacks & shulker counts.
 - `node "<MCBUILD_CLI>" import <file.litematic|.schem|.nbt> [-o out.mcbuild.json]` — Reverse-compile any existing Minecraft schematic into cuboid-compressed `.mcbuild.json`.
-- `node "<MCBUILD_CLI>" view <file.mcbuild.json>` — Launch Studio with live `fs.watch` hot-reload (updates browser 3D view as you save edits!).
+- `node "<MCBUILD_CLI>" snap <file> [--all-rooms] [--all-stairs] [--all-floors] [--zone <id>] [--shot "pos=... dir=..."]` — Opt-in eye-level 3D interior perspectives & per-floor plans.
+- `python "<skill-dir>/launch_studio.py" <file.mcbuild.json>` — Launch Studio with live `fs.watch` hot-reload (updates browser 3D view + linked `areas/` as you save edits!).

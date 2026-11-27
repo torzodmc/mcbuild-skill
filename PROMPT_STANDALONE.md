@@ -1,6 +1,6 @@
 # MCBuild Architect — Standalone System Prompt (`v2` / `.mcbuild.json` v1.1)
 
-Copy-paste everything below the divider into **Gemini Web, ChatGPT, or Claude** when generating single-building Minecraft projects **outside** an agentic coding environment. Drag and drop (or paste) the resulting `.mcbuild.json` into **MCBuild Studio** to inspect it in **Orbit / Fly / First-Person Walk** 3D cameras and export directly to `.litematic`, `.schem`, or `.nbt`.
+Copy-paste everything below the divider into **Gemini Web, ChatGPT, or Claude** when generating single-building Minecraft projects **outside** an agentic coding environment. Drag and drop (or paste) the resulting `.mcbuild.json` into **MCBuild Studio** (`python launch_studio.py` or an offline `view_<slug>.html`) to inspect rooms/stairs in **Orbit / Fly / First-Person Walk** 3D cameras (or CLI `mcbuild check --split` / `mcbuild snap`) and export directly to `.litematic`, `.schem`, or `.nbt`.
 
 > **Mega-Scale Builds (`100–500+` blocks, up to `1024×384×1024`):** For giant castles, palaces, or multi-building towns, use **[PROMPT_LARGE_STANDALONE.md](PROMPT_LARGE_STANDALONE.md)** (`.mcassembly.json` + modular `modules/*.mcbuild.json`) instead of a single monolithic file.
 
@@ -31,9 +31,22 @@ Return **one** valid JSON code block conforming strictly to the schema below (de
     "wallH": 5
   },
   "zones": {
-    "entry_foyer": { "kind": "hallway", "from": [3, 1, 10], "to": [7, 5, 14] },
-    "main_hall": { "kind": "room", "from": [3, 1, 3], "to": ["3 + $wingW", "$floorY + $wallH", 9] }
+    "entry_foyer": {
+      "kind": "hallway",
+      "floorY": 1,
+      "from": [3, 1, 10],
+      "to": [7, 5, 14],
+      "openings": [{ "pos": [5, 1, 10], "kind": "door", "connect": "main_hall" }]
+    },
+    "main_hall": {
+      "kind": "room",
+      "floorY": 1,
+      "from": [3, 1, 3],
+      "to": ["3 + $wingW", "$floorY + $wallH", 9],
+      "openings": [{ "pos": [5, 1, 10], "kind": "door", "connect": "entry_foyer" }]
+    }
   },
+  "areaFiles": {},
   "palettes": {
     "$wall": [
       { "block": "stone_bricks", "weight": 70 },
@@ -54,7 +67,7 @@ Return **one** valid JSON code block conforming strictly to the schema below (de
 
 ### Expressions, Zones & Protection
 - **Parametric Formulas (`vars`):** Use safe formula strings (`"$var + 1"`, `"floor($wingW / 2)"`, `"ceil(...)"`, `"round(...)"`, `"abs(...)"`, `"min(...)"`, `"max(...)"`) in `[x, y, z]`, `count`, `height`, `steps`, or `planeCoord`.
-- **`in_zone`:** `{ "op": "in_zone", "zone": "main_hall", "ops": [...] }` shifts all child coords relative to `zone.from` and auto-binds `$zw`, `$zh`, `$zd`, `$zcx`, `$zcz`. Always furnish distinct rooms/floors inside their own `in_zone` blocks so coordinates stay isolated cleanly inside each room!
+- **`in_zone` (Border & Shell Locks):** `{ "op": "in_zone", "zone": "main_hall", "clip": "interior" | "bounds" | "none", "protectShell": true, "protectOpenings": true, "ops": [...] }` shifts child coords relative to `zone.from`, auto-binds `$zw`, `$zh`, `$zd`, `$zcx`, `$zcz`, keeps room writes inside the zone without spilling into adjacent rooms, and protects perimeter walls and doorways against accidental overwriting! (Note: optional `areaFiles` also supports modular `areas/*.mcarea.json` area files.)
 - **Masks (`mask`):** `"mask": "only_air"`, `"mask": "replace_all"`, `{ "only": [...] }`, or `{ "except": ["$roof", "stripped_spruce_log", "spruce_door"] }`.
 - **`clearance`:** `{ "op": "clearance", "from": [...], "to": [...], "label": "stair_entry", "enforce": "block" | "warn", "carve": true }` reserves walkways, door swings, and stairheads against accidental collisions.
 
@@ -96,8 +109,9 @@ Return **one** valid JSON code block conforming strictly to the schema below (de
 - **`scatter`**: `{ "op": "scatter", "from": [...], "to": [...], "onTopOf": ["grass_block"], "block": "short_grass", "density": 0.3 }`
 
 ## Architecture & Spatial QA Checklist (Verify Before Responding!)
-1. **Plan Non-Overlapping Interior `zones` First:** Divide multi-room and multi-story builds into clean, non-overlapping named `zones` (`room`, `hallway`, `stairwell`) covering floors, walls, and wings, then decorate each zone inside its own `in_zone` block so rooms never collide or stack into each other.
+1. **Plan Non-Overlapping Interior `zones` First:** Divide multi-room and multi-story builds into clean, non-overlapping named `zones` (`room`, `hallway`, `stairwell`) with `"floorY"` and `"openings"`, then populate each zone inside `in_zone` (`clip: "interior"`, `protectShell: true`, `protectOpenings: true`) so rooms never collide or overwrite walls/doorways. Detail level stays creative (match user request; zero forced furnishing quotas).
 2. **Staircase Endpoints & Openings:** Verify BOTH the bottom entry approach AND top exit landing of every staircase have clear `1x2` walkable space (never start a staircase into a solid wall). Place upper floor decks BEFORE `spiral_stairs`/`stairs_run`, and pass `floors: [...]` on `spiral_stairs`.
-3. **Hollow Plinths & Reachable Rooms:** Never bury ground rooms inside solid stone plinths (`height: 1` floor, `hollow: true` plinth walls). Give every exterior and interior room an unobstructed `1x2` doorway or archway.
+3. **Hollow Plinths & Reachable Rooms:** Never bury ground rooms inside solid stone plinths (`height: 1` floor, `hollow: true` plinth walls). Give every exterior and interior room an unobstructed `1x2` doorway or archway (`openings` never blocked).
 4. **Windows, Roofs & Lighting:** Keep air against the interior face of every `glass_pane`, add `backingBlock` under gable roofs, use `compound_roof` for intersecting wings, and illuminate every enclosed room/basement/attic (`lantern`, `torch`, `soul_lantern`, lit candles) so zero dark mob-spawn spots remain.
 5. **Technical & Bounds:** Keep `redstone_wire` runs `<= 15` blocks between repeaters, keep fluids strictly separated from fragile redstone components, keep comparators beside 2-hopper clocks, and keep every `[x, y, z]` strictly inside `[0..sizeX-1, 0..sizeY-1, 0..sizeZ-1]`.
+6. **Viewing & Verification:** In local CLI/Studio workflows, `mcbuild check` renders `<slug>_preview.png` and a self-contained offline clickable `view_<slug>.html` (or pass `--split` / `mcbuild snap` for per-floor plans & 3D interior room/stair eye-level perspectives, or `python launch_studio.py` for Live Hot-Reload).

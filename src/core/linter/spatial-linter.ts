@@ -15,10 +15,20 @@ import { VoxelGrid, isAirName } from '../voxel-grid.ts';
 
 const HORIZONTAL_DIRS: HorizontalDir[] = ['north', 'east', 'south', 'west'];
 
+export interface StairFlightInfo {
+  treads: Vec3[];
+  minY: number;
+  maxY: number;
+  bottomEntryPos?: Vec3;
+  topExitPos?: Vec3;
+  direction?: HorizontalDir;
+}
+
 export interface SpatialLintResult {
   issues: LintIssue[];
   summary: SpatialSummary;
   reachableMask: Uint8Array;
+  stairFlights: StairFlightInfo[];
 }
 
 function isGlassOrTransparentBarrier(name: string): boolean {
@@ -184,7 +194,7 @@ function isHeatOrChimneySource(name: string): boolean {
   );
 }
 
-function computeLightGrid(grid: VoxelGrid): Uint8Array {
+export function computeLightGrid(grid: VoxelGrid): Uint8Array {
   const [sx, sy, sz] = grid.size;
   const light = new Uint8Array(sx * sy * sz);
   const queueX: number[] = [];
@@ -623,8 +633,9 @@ export function lintSpatial(
     }
   }
 
-  // --- 3. Staircase Headroom & Unreachability Check ---
+  // --- 3. Staircase Headroom, Endpoints & Unreachability Check ---
   let staircasesChecked = 0;
+  const stairFlights: StairFlightInfo[] = [];
   if (!isTechnical) {
     const reportedStairs = new Set<string>();
     const stairVisited = new Uint8Array(totalVoxels);
@@ -664,21 +675,27 @@ export function lintSpatial(
         }
       }
 
-      // Check detached/unreachable interior climbing stair flights (>= 3 rising steps inside enclosed space)
+      // Group stair flight and verify connectivity + bottom/top endpoints
       const idx = grid.index(x, y, z);
       if (stairVisited[idx]) return;
       const cluster: Vec3[] = [];
+      const clusterSet = new Set<number>();
       const sq: Vec3[] = [[x, y, z]];
       stairVisited[idx] = 1;
+      clusterSet.add(idx);
       let sHead = 0;
       let anyReachable = false;
       let anyInsideEnclosed = false;
       let skyExposedCount = 0;
       let minY = y;
       let maxY = y;
+      const distinctFacings = new Set<HorizontalDir>();
 
       while (sHead < sq.length) {
         const [cx, cy, cz] = sq[sHead++];
+        const cState = grid.get(cx, cy, cz);
+        const fProp = cState.properties.facing as HorizontalDir | undefined;
+        if (fProp && HORIZONTAL_DIRS.includes(fProp)) distinctFacings.add(fProp);
         cluster.push([cx, cy, cz]);
         minY = Math.min(minY, cy);
         maxY = Math.max(maxY, cy);
@@ -699,6 +716,7 @@ export function lintSpatial(
             const nb = grid.get(nx, ny, nz);
             if (nb.name.endsWith('_stairs') && nb.properties.half !== 'top') {
               stairVisited[nIdx] = 1;
+              clusterSet.add(nIdx);
               sq.push([nx, ny, nz]);
             }
           }
@@ -709,14 +727,94 @@ export function lintSpatial(
       if (!isRoofSlope && (anyInsideEnclosed || anyReachable) && cluster.length >= 2) {
         staircasesChecked++;
       }
-      if (!isRoofSlope && anyInsideEnclosed && !anyReachable && maxY - minY >= 2 && cluster.length >= 3) {
+
+      const isInteriorClimbingFlight =
+        !isRoofSlope && anyInsideEnclosed && maxY - minY >= 1 && cluster.length >= 2;
+      if (!isInteriorClimbingFlight) return;
+
+      const flightDir = distinctFacings.size === 1 ? [...distinctFacings][0] : undefined;
+      const bottomTreads = cluster.filter(([, cy]) => cy === minY);
+      const topTreads = cluster.filter(([, cy]) => cy === maxY);
+
+      let bottomEntryPos: Vec3 | undefined;
+      for (const [bx, by, bz] of bottomTreads) {
+        const approachDirs: HorizontalDir[] = flightDir
+          ? [oppositeDir(flightDir)]
+          : HORIZONTAL_DIRS;
+        for (const ad of approachDirs) {
+          const [ox, , oz] = dirOffset(ad);
+          const nx = bx + ox;
+          const nz = bz + oz;
+          for (const fy of [by, by + 1, by - 1]) {
+            if (!grid.inBounds(nx, fy, nz)) continue;
+            if (clusterSet.has(grid.index(nx, fy, nz))) continue;
+            if (canStand(nx, fy, nz) && reachable[grid.index(nx, fy, nz)] === 1) {
+              bottomEntryPos = [nx, fy, nz];
+              break;
+            }
+          }
+          if (bottomEntryPos) break;
+        }
+        if (bottomEntryPos) break;
+      }
+
+      let topExitPos: Vec3 | undefined;
+      for (const [tx, ty, tz] of topTreads) {
+        const exitDirs: HorizontalDir[] = flightDir
+          ? [flightDir, ...HORIZONTAL_DIRS.filter((d) => d !== flightDir)]
+          : HORIZONTAL_DIRS;
+        for (const ed of exitDirs) {
+          const [ox, , oz] = dirOffset(ed);
+          const nx = tx + ox;
+          const nz = tz + oz;
+          for (const fy of [ty + 1, ty + 2, ty]) {
+            if (!grid.inBounds(nx, fy, nz)) continue;
+            if (clusterSet.has(grid.index(nx, fy, nz))) continue;
+            if (canStand(nx, fy, nz) && reachable[grid.index(nx, fy, nz)] === 1) {
+              topExitPos = [nx, fy, nz];
+              break;
+            }
+          }
+          if (topExitPos) break;
+        }
+        if (topExitPos) break;
+      }
+
+      stairFlights.push({
+        treads: cluster,
+        minY,
+        maxY,
+        bottomEntryPos,
+        topExitPos,
+        direction: flightDir,
+      });
+
+      if (!anyReachable && maxY - minY >= 2 && cluster.length >= 3) {
         issues.push({
-          severity: 'warning',
+          severity: 'error',
           code: 'STAIR_UNREACHABLE',
           pos: cluster[0],
           block: n,
           message: `Interior staircase flight (${cluster.length} treads, y=${minY}..${maxY}) is unreachable from exterior doors.`,
           suggestion: 'Connect its bottom landing to a walkable room/doorway or open blocked doorway.',
+        });
+      } else if (anyReachable && !bottomEntryPos) {
+        issues.push({
+          severity: 'error',
+          code: 'STAIR_BOTTOM_UNREACHABLE',
+          pos: bottomTreads[0] ?? cluster[0],
+          block: n,
+          message: `Staircase flight (y=${minY}..${maxY}) has no walkable entry path at its bottom step around [${(bottomTreads[0] ?? cluster[0]).join(', ')}].`,
+          suggestion: 'Move the staircase away from the blocking wall or carve an open doorway/landing before the bottom step.',
+        });
+      } else if (anyReachable && !topExitPos) {
+        issues.push({
+          severity: 'error',
+          code: 'STAIR_TOP_BLOCKED',
+          pos: topTreads[0] ?? cluster[0],
+          block: n,
+          message: `Staircase flight (y=${minY}..${maxY}) has no walkable upper landing exit around [${(topTreads[0] ?? cluster[0]).join(', ')}].`,
+          suggestion: 'Open an upper floor landing and headroom clearance at the top of the staircase.',
         });
       }
     });
@@ -832,7 +930,7 @@ export function lintSpatial(
     }
   }
 
-  // --- 6. Zone-Level Stats & Unreachable Room Warnings ---
+  // --- 6. Zone-Level Stats, Overlap Guard, Opening Check & Sealed Pocket Detector ---
   let reachableTiles = 0;
   for (let i = 0; i < totalVoxels; i++) {
     if (reachable[i]) reachableTiles++;
@@ -840,12 +938,57 @@ export function lintSpatial(
 
   let unreachableRooms = 0;
   const zoneStatsList: SpatialZoneStats[] = [];
+  const reportedZoneMask = new Uint8Array(totalVoxels);
+
   if (zones) {
-    for (const [zoneName, zone] of Object.entries(zones)) {
+    const zoneEntries = Object.entries(zones);
+    const isAncestor = (maybeAncestor: string, descendant: string): boolean => {
+      const seen = new Set<string>();
+      let cur: string | undefined = descendant;
+      while (cur && !seen.has(cur)) {
+        seen.add(cur);
+        const parentName: string | undefined = zones[cur]?.parent;
+        if (!parentName) return false;
+        if (parentName === maybeAncestor) return true;
+        cur = parentName;
+      }
+      return false;
+    };
+
+    // 6a. Pairwise sibling zone overlap check (prevents stacked / colliding rooms)
+    for (let i = 0; i < zoneEntries.length; i++) {
+      const [nameA, zA] = zoneEntries[i];
+      for (let j = i + 1; j < zoneEntries.length; j++) {
+        const [nameB, zB] = zoneEntries[j];
+        if (zA.allowOverlap || zB.allowOverlap) continue;
+        if (isAncestor(nameA, nameB) || isAncestor(nameB, nameA)) continue;
+
+        const ox0 = Math.max(zA.from[0], zB.from[0]);
+        const oy0 = Math.max(zA.from[1], zB.from[1]);
+        const oz0 = Math.max(zA.from[2], zB.from[2]);
+        const ox1 = Math.min(zA.to[0], zB.to[0]);
+        const oy1 = Math.min(zA.to[1], zB.to[1]);
+        const oz1 = Math.min(zA.to[2], zB.to[2]);
+
+        if (ox0 <= ox1 && oy0 <= oy1 && oz0 <= oz1) {
+          issues.push({
+            severity: 'error',
+            code: 'ZONE_OVERLAP',
+            pos: [ox0, oy0, oz0],
+            message: `Zones "${nameA}" [${zA.from.join(',')}..${zA.to.join(',')}] and "${nameB}" [${zB.from.join(',')}..${zB.to.join(',')}] overlap across [${ox0},${oy0},${oz0}..${ox1},${oy1},${oz1}].`,
+            suggestion:
+              'Adjust room bounds so sibling zones are disjoint, link nested rooms via parent, or set allowOverlap: true if intentional.',
+          });
+        }
+      }
+    }
+
+    // 6b. Per-zone telemetry, reachability & declared opening checks
+    for (const [zoneName, zone] of zoneEntries) {
       const [x0, y0, z0] = zone.from;
       const [x1, y1, z1] = zone.to;
       let volume = 0;
-      let airCount = 0;
+      let nonAirBlocks = 0;
       let reachableFloorTiles = 0;
       let darkSpawnTiles = 0;
 
@@ -854,8 +997,12 @@ export function lintSpatial(
           for (let x = Math.max(0, x0); x <= Math.min(sx - 1, x1); x++) {
             volume++;
             const idx = grid.index(x, y, z);
-            if (grid.isAir(x, y, z)) airCount++;
-            if (reachable[idx] && !grid.getName(x, y, z).endsWith('_door') && !grid.getName(x, y, z).endsWith('_fence_gate')) {
+            if (!grid.isAir(x, y, z)) nonAirBlocks++;
+            if (
+              reachable[idx] &&
+              !grid.getName(x, y, z).endsWith('_door') &&
+              !grid.getName(x, y, z).endsWith('_fence_gate')
+            ) {
               reachableFloorTiles++;
             }
             if (
@@ -871,7 +1018,6 @@ export function lintSpatial(
         }
       }
 
-      const airRatio = volume > 0 ? airCount / volume : 0;
       const centerPos: Vec3 = [
         Math.floor((x0 + x1) / 2),
         Math.min(sy - 1, y0 + 1),
@@ -885,27 +1031,179 @@ export function lintSpatial(
         to: zone.to,
         reachableFloorTiles,
         darkSpawnTiles,
+        volume,
+        nonAirBlocks,
       });
 
-      const checkReach = !isTechnical && (zone.kind === 'room' || zone.kind === 'hallway');
+      const checkReach =
+        !isTechnical &&
+        (zone.kind === 'room' || zone.kind === 'hallway' || zone.kind === 'stairwell');
       if (checkReach && reachableFloorTiles === 0 && doorPositions.length > 0) {
         unreachableRooms++;
+        for (let y = Math.max(0, y0); y <= Math.min(sy - 1, y1); y++) {
+          for (let z = Math.max(0, z0); z <= Math.min(sz - 1, z1); z++) {
+            for (let x = Math.max(0, x0); x <= Math.min(sx - 1, x1); x++) {
+              reportedZoneMask[grid.index(x, y, z)] = 1;
+            }
+          }
+        }
         issues.push({
-          severity: 'warning',
+          severity: 'error',
           code: 'UNREACHABLE_ROOM',
           pos: centerPos,
           message: `Zone "${zoneName}" (${zone.kind}) has no 1x2 walkable path from any exterior door.`,
           suggestion: `Add a doorway, archway, stairs_run, or spiral_stairs landing leading into zone "${zoneName}".`,
         });
       }
-      if (checkReach && zone.kind === 'room' && volume >= 64 && airRatio > 0.94) {
-        issues.push({
-          severity: 'warning',
-          code: 'SPARSE_INTERIOR',
-          pos: centerPos,
-          message: `Room zone "${zoneName}" is ${(airRatio * 100).toFixed(1)}% empty air (missing interior furniture/decor).`,
-          suggestion: 'Furnish the room with tables, shelving, storage, seating, carpets, or lighting.',
-        });
+
+      // Check every declared opening (door, archway, stair_entry, stair_exit)
+      if (!isTechnical && zone.openings) {
+        for (const opening of zone.openings) {
+          if (opening.kind === 'window') continue;
+          const [ox, oy, oz] = opening.pos;
+          const [fx, , fz] = dirOffset(opening.facing);
+          const [bx, , bz] = dirOffset(oppositeDir(opening.facing));
+          const reqH = Math.max(2, opening.height);
+
+          let openingClear = true;
+          for (let dy = 0; dy < reqH; dy++) {
+            if (
+              !grid.inBounds(ox, oy + dy, oz) ||
+              !isPassableForPlayer(grid.get(ox, oy + dy, oz)) ||
+              !grid.inBounds(ox + fx, oy + dy, oz + fz) ||
+              !isPassableForPlayer(grid.get(ox + fx, oy + dy, oz + fz)) ||
+              !grid.inBounds(ox + bx, oy + dy, oz + bz) ||
+              !isPassableForPlayer(grid.get(ox + bx, oy + dy, oz + bz))
+            ) {
+              openingClear = false;
+              break;
+            }
+          }
+
+          if (!openingClear) {
+            issues.push({
+              severity: 'error',
+              code: 'OPENING_BLOCKED',
+              pos: opening.pos,
+              block: grid.inBounds(ox, oy, oz) ? grid.getName(ox, oy, oz) : undefined,
+              message: `Opening "${opening.id}" (${opening.kind}) of zone "${zoneName}" at [${opening.pos.join(', ')}] is blocked on one or both sides.`,
+              suggestion: 'Carve 1x2+ clear passage through the wall and keep both sides unobstructed.',
+            });
+          } else if (opening.connectsTo && opening.connectsTo !== 'exterior' && zones[opening.connectsTo]) {
+            const targetZone = zones[opening.connectsTo];
+            const candidates: Vec3[] = [
+              [ox + fx, oy, oz + fz],
+              [ox + bx, oy, oz + bz],
+              [ox + fx * 2, oy, oz + fz * 2],
+              [ox + bx * 2, oy, oz + bz * 2],
+            ];
+            const touchesTarget = candidates.some(
+              ([cx, cy, cz]) =>
+                cx >= targetZone.from[0] - 1 &&
+                cx <= targetZone.to[0] + 1 &&
+                cy >= targetZone.from[1] - 1 &&
+                cy <= targetZone.to[1] + 1 &&
+                cz >= targetZone.from[2] - 1 &&
+                cz <= targetZone.to[2] + 1
+            );
+            if (!touchesTarget) {
+              issues.push({
+                severity: 'error',
+                code: 'OPENING_BLOCKED',
+                pos: opening.pos,
+                message: `Opening "${opening.id}" of "${zoneName}" expects connectsTo="${opening.connectsTo}" at [${opening.pos.join(', ')}], which does not reach target zone bounds.`,
+                suggestion: 'Align opening position and facing with the connected room boundary.',
+              });
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // 6c. Unlabeled sealed walkable interior pocket detector
+  let maxReachableY = 0;
+  for (let i = 0; i < totalVoxels; i++) {
+    if (reachable[i]) {
+      const ry = Math.floor(i / (sx * sz));
+      if (ry > maxReachableY) maxReachableY = ry;
+    }
+  }
+
+  if (!isTechnical && doorPositions.length > 0) {
+    const sealedVisited = new Uint8Array(totalVoxels);
+    let sealedWarnings = 0;
+    for (let y = 1; y < sy - 1 && sealedWarnings < 10; y++) {
+      for (let z = 1; z < sz - 1 && sealedWarnings < 10; z++) {
+        for (let x = 1; x < sx - 1 && sealedWarnings < 10; x++) {
+          const idx = grid.index(x, y, z);
+          if (
+            sealedVisited[idx] ||
+            reportedZoneMask[idx] ||
+            !enclosed2D[idx] ||
+            reachable[idx] ||
+            !canStand(x, y, z)
+          ) {
+            continue;
+          }
+          const comp: Vec3[] = [];
+          const q: Vec3[] = [[x, y, z]];
+          sealedVisited[idx] = 1;
+          let head = 0;
+          let touchesReportedZone = false;
+          let minX = x;
+          let maxX = x;
+          let minY = y;
+          let maxY = y;
+          let minZ = z;
+          let maxZ = z;
+          let minClearH = Infinity;
+          let maxClearH = 0;
+          while (head < q.length) {
+            const [cx, cy, cz] = q[head++];
+            comp.push([cx, cy, cz]);
+            if (cx < minX) minX = cx;
+            if (cx > maxX) maxX = cx;
+            if (cy < minY) minY = cy;
+            if (cy > maxY) maxY = cy;
+            if (cz < minZ) minZ = cz;
+            if (cz > maxZ) maxZ = cz;
+
+            let clearH = 0;
+            while (cy + clearH < sy && isAirName(grid.getName(cx, cy + clearH, cz))) {
+              clearH++;
+            }
+            if (clearH < minClearH) minClearH = clearH;
+            if (clearH > maxClearH) maxClearH = clearH;
+
+            for (const [ox, , oz] of HORIZONTAL_DIRS.map((d) => dirOffset(d))) {
+              for (const dy of [-1, 0, 1]) {
+                const nx = cx + ox;
+                const ny = cy + dy;
+                const nz = cz + oz;
+                if (!grid.inBounds(nx, ny, nz)) continue;
+                const nIdx = grid.index(nx, ny, nz);
+                if (reportedZoneMask[nIdx]) touchesReportedZone = true;
+                if (sealedVisited[nIdx] || !enclosed2D[nIdx] || reachable[nIdx]) continue;
+                if (!canStand(nx, ny, nz)) continue;
+                sealedVisited[nIdx] = 1;
+                q.push([nx, ny, nz]);
+              }
+            }
+          }
+          const isTaperedRoofAttic =
+            minY >= maxReachableY && minClearH <= 2 && maxClearH - minClearH >= 2;
+          if (!touchesReportedZone && !isTaperedRoofAttic && comp.length >= 16) {
+            sealedWarnings++;
+            issues.push({
+              severity: 'warning',
+              code: 'SEALED_UNREACHABLE_SPACE',
+              pos: comp[Math.floor(comp.length / 2)],
+              message: `Sealed unreachable interior space (${comp.length} walkable floor tiles) spanning [${minX},${minY},${minZ}..${maxX},${maxY},${maxZ}] has no door or stair access.`,
+              suggestion: 'Add a doorway/staircase connecting this room or fill hollow foundations/attic voids.',
+            });
+          }
+        }
       }
     }
   }
@@ -913,6 +1211,7 @@ export function lintSpatial(
   return {
     issues,
     reachableMask: reachable,
+    stairFlights,
     summary: {
       reachableTiles,
       staircasesChecked,

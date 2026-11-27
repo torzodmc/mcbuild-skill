@@ -7,8 +7,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:offline": "tsx scripts/build-offline-template.ts",
     "build:cli": "tsx scripts/build-cli.ts",
-    "build:skill": "npm run build && npm run build:cli",
+    "build:skill": "npm run build && npm run build:offline && npm run build:cli",
     "install:skill": "npm run build:skill && tsx scripts/install-antigravity-skill.ts",
     "preview": "vite preview",
     "test": "vitest run",

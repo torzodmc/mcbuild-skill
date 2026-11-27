@@ -14,6 +14,8 @@ import type {
 } from '../schema.ts';
 import type { MirrorAxis, Rotation, Vec3, VoxelVolume } from '../types.ts';
 import {
+  dirOffset,
+  oppositeDir,
   transformBlockState,
   transformCoord,
   transformSize,
@@ -277,6 +279,8 @@ export function executeInZoneOp(
   }
   const prevOffset = ctx.originOffset;
   const prevVars = ctx.vars;
+  const prevClip = ctx.activeClip;
+  const prevShellLock = ctx.shellLockedIndices;
 
   const zw = zone.to[0] - zone.from[0] + 1;
   const zh = zone.to[1] - zone.from[1] + 1;
@@ -296,11 +300,62 @@ export function executeInZoneOp(
     zcz: Math.floor((zd - 1) / 2),
   };
 
+  if (op.clip === 'bounds') {
+    ctx.activeClip = {
+      min: [...zone.from],
+      max: [...zone.to],
+      zoneName: op.zone,
+    };
+  } else if (op.clip === 'interior') {
+    ctx.activeClip = {
+      min: [
+        zone.from[0] + (zw >= 3 ? 1 : 0),
+        zone.from[1],
+        zone.from[2] + (zd >= 3 ? 1 : 0),
+      ],
+      max: [
+        zone.to[0] - (zw >= 3 ? 1 : 0),
+        zone.to[1],
+        zone.to[2] - (zd >= 3 ? 1 : 0),
+      ],
+      zoneName: op.zone,
+    };
+  }
+
+  if (op.protectShell) {
+    ctx.shellLockedIndices = prevShellLock ?? ctx.snapshotShellLock(grid);
+  }
+
+  const protectOpenings = op.protectOpenings ?? (op.clip !== undefined && op.clip !== 'none');
+  if (protectOpenings && zone.openings && zone.openings.length > 0) {
+    for (const opening of zone.openings) {
+      const [ox, oy, oz] = opening.pos;
+      const [fx, , fz] = dirOffset(opening.facing);
+      const [bx, , bz] = dirOffset(oppositeDir(opening.facing));
+      const maxH = Math.max(2, opening.height);
+      const offsets: Array<[number, number]> =
+        opening.kind === 'window'
+          ? [[bx, bz]]
+          : [
+              [0, 0],
+              [fx, fz],
+              [bx, bz],
+            ];
+      for (const [dx, dz] of offsets) {
+        for (let dy = 0; dy < maxH; dy++) {
+          ctx.registerClearance(grid, ox + dx, oy + dy, oz + dz, `zone_opening:${opening.id}`, 'block');
+        }
+      }
+    }
+  }
+
   try {
     runOps(grid, op.ops, ctx, seed);
   } finally {
     ctx.originOffset = prevOffset;
     ctx.vars = prevVars;
+    ctx.activeClip = prevClip;
+    ctx.shellLockedIndices = prevShellLock;
   }
 }
 

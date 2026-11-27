@@ -404,6 +404,9 @@ export interface InZoneOp {
   op: 'in_zone';
   zone: string;
   ops: BuildOp[];
+  clip?: 'none' | 'bounds' | 'interior';
+  protectShell?: boolean;
+  protectOpenings?: boolean;
   mask?: z.infer<typeof BlockMaskSchema>;
   seed?: number;
 }
@@ -481,6 +484,9 @@ export const InZoneOpSchema = z.object({
   op: z.literal('in_zone'),
   zone: z.string().min(1),
   ops: z.array(z.lazy((): z.ZodType<BuildOp, z.ZodTypeDef, unknown> => BuildOpSchema)),
+  clip: z.enum(['none', 'bounds', 'interior']).optional(),
+  protectShell: z.boolean().optional(),
+  protectOpenings: z.boolean().optional(),
   ...BaseOpFields,
 });
 
@@ -518,10 +524,24 @@ export const BuildOpSchema: z.ZodType<BuildOp, z.ZodTypeDef, unknown> = z.discri
   ClearanceOpSchema,
 ]);
 
+export const ZoneOpeningSchema = z.object({
+  id: z.string().min(1),
+  pos: Vec3ExprSchema,
+  facing: HorizontalDirSchema,
+  width: z.number().int().min(1).max(8).default(1),
+  height: z.number().int().min(2).max(8).default(2),
+  kind: z.enum(['door', 'archway', 'stair_entry', 'stair_exit', 'window']).default('door'),
+  connectsTo: z.string().min(1).optional(),
+});
+
 export const ZoneDefSchema = z.object({
   from: Vec3ExprSchema,
   to: Vec3ExprSchema,
   kind: z.enum(['room', 'hallway', 'stairwell', 'farm_bay', 'exterior']).default('room'),
+  floorY: IntExprSchema.optional(),
+  parent: z.string().min(1).optional(),
+  allowOverlap: z.boolean().optional(),
+  openings: z.array(ZoneOpeningSchema).optional(),
 });
 
 export const ComponentDefSchema = z.object({
@@ -533,6 +553,18 @@ export const BuildPassSchema = z.object({
   id: z.string().min(1),
   description: z.string().default(''),
   ops: z.array(BuildOpSchema),
+});
+
+export const AreaBlueprintSchema = z.object({
+  version: z.literal('1.0').default('1.0'),
+  zone: z.string().min(1),
+  clip: z.enum(['bounds', 'interior']).default('bounds'),
+  protectShell: z.boolean().default(true),
+  protectOpenings: z.boolean().default(true),
+  vars: z.record(z.string(), z.union([z.number(), z.string()])).default({}),
+  palettes: z.record(z.string(), BlockSpecSchema).default({}),
+  components: z.record(z.string(), ComponentDefSchema).default({}),
+  passes: z.array(BuildPassSchema).min(1),
 });
 
 export const BuildBlueprintSchema = z.object({
@@ -553,14 +585,17 @@ export const BuildBlueprintSchema = z.object({
   }),
   vars: z.record(z.string(), z.union([z.number(), z.string()])).default({}),
   zones: z.record(z.string(), ZoneDefSchema).default({}),
+  areaFiles: z.record(z.string().min(1), z.string().min(1)).optional(),
   palettes: z.record(z.string(), BlockSpecSchema).default({}),
   components: z.record(z.string(), ComponentDefSchema).default({}),
   passes: z.array(BuildPassSchema).min(1),
 });
 
+export type ZoneOpeningDef = z.infer<typeof ZoneOpeningSchema>;
 export type ZoneDef = z.infer<typeof ZoneDefSchema>;
 export type ComponentDef = z.infer<typeof ComponentDefSchema>;
 export type BuildPass = z.infer<typeof BuildPassSchema>;
+export type AreaBlueprint = z.infer<typeof AreaBlueprintSchema>;
 export type BuildBlueprint = z.infer<typeof BuildBlueprintSchema>;
 
 export class BlueprintValidationError extends Error {
@@ -575,6 +610,18 @@ export class BlueprintValidationError extends Error {
 
 export function parseBuildBlueprint(input: unknown): BuildBlueprint {
   const result = BuildBlueprintSchema.safeParse(input);
+  if (!result.success) {
+    const formatted = result.error.issues.map((iss) => {
+      const pathStr = iss.path.length > 0 ? iss.path.join('.') : '<root>';
+      return `[${pathStr}] ${iss.message}`;
+    });
+    throw new BlueprintValidationError(formatted);
+  }
+  return result.data;
+}
+
+export function parseAreaBlueprint(input: unknown): AreaBlueprint {
+  const result = AreaBlueprintSchema.safeParse(input);
   if (!result.success) {
     const formatted = result.error.issues.map((iss) => {
       const pathStr = iss.path.length > 0 ? iss.path.join('.') : '<root>';

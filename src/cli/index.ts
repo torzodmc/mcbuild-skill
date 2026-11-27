@@ -3,16 +3,15 @@ import { createServer, type Server, type ServerResponse } from 'node:http';
 import { spawn } from 'node:child_process';
 import { basename, dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MC_DATA_VERSIONS, type RawBlocksJson, type ResolvedZone, type SchematicMeta, type Vec3 } from '../core/types.ts';
-import type { BuildBlueprint } from '../core/schema.ts';
+import { MC_DATA_VERSIONS, type LintIssue, type RawBlocksJson, type ResolvedZone, type SchematicMeta, type Vec3, type VoxelVolume } from '../core/types.ts';
 import { BlockRegistry, formatBlockState } from '../core/registry/block-registry.ts';
-import { parseBuildBlueprint } from '../core/schema.ts';
-import { compileBlueprint } from '../core/compiler/compile.ts';
+import { parseAreaBlueprint, parseBuildBlueprint, type BuildBlueprint } from '../core/schema.ts';
+import { compileBlueprintWithAreasSync } from '../core/compiler/compile.ts';
 import { parseAssemblyBlueprint } from '../core/assembly/assembly-schema.ts';
 import { compileAssembly, type CompiledAssembly } from '../core/assembly/assembly-compiler.ts';
 import { lintPhysics } from '../core/linter/physics-linter.ts';
 import { lintRedstone } from '../core/linter/redstone-linter.ts';
-import { lintSpatial, lintSpatialIssues } from '../core/linter/spatial-linter.ts';
+import { computeLightGrid, lintSpatial, lintSpatialIssues, type SpatialLintResult } from '../core/linter/spatial-linter.ts';
 import {
   createGlobalSymbolMap,
   renderAsciiSlice,
@@ -20,13 +19,18 @@ import {
   renderElevationSummary,
 } from '../core/ascii/ascii-renderer.ts';
 import {
+  detectDistinctFloorYs,
   renderAssemblyOverviewPng,
   renderAssemblyWireframePng,
   renderContactSheetPng,
+  renderFloorPlanPng,
   renderFocusRegionPng,
+  renderSplitViewsPngs,
   renderViewsPng,
   type RenderViewSpec,
 } from '../core/render/iso-renderer.ts';
+import { renderPerspectivePng, type CameraShotSpec } from '../core/render/perspective-renderer.ts';
+import { parseShotSpecString, planRoomCameraShots, planStairCameraShots } from '../core/render/interior-cameras.ts';
 import { exportLitematic, exportMultiRegionLitematic, importLitematic } from '../core/schematic/litematic.ts';
 import { exportSpongeSchem, exportSparseSpongeSchem, importSpongeSchem } from '../core/schematic/sponge-schem.ts';
 import { exportVanillaStructure, importVanillaStructure } from '../core/schematic/vanilla-nbt.ts';
@@ -85,8 +89,9 @@ function printHelp(): void {
   console.log(`MCBuild CLI — AI Minecraft Blueprint Compiler, 3D Viewer & Exporter
 
 Usage:
-  mcbuild check <file.mcbuild.json|.mcassembly.json> [--no-render] [--no-launcher] [--png out.png] [--wireframe] [--focus id|x0,y0,z0,x1,y1,z1]
-  mcbuild render <file.mcbuild.json|.mcassembly.json> [-o out.png] [--views ...] [--wireframe] [--focus id|x0,y0,z0,x1,y1,z1] [--no-markers]
+  mcbuild check <file.mcbuild.json|.mcassembly.json> [--no-render] [--no-launcher] [--png out.png] [--split] [--out-dir <dir>] [--wireframe] [--focus id|x0,y0,z0,x1,y1,z1]
+  mcbuild render <file.mcbuild.json|.mcassembly.json> [-o out.png] [--views ...] [--split] [--out-dir <dir>] [--wireframe] [--focus id|x0,y0,z0,x1,y1,z1] [--no-markers]
+  mcbuild snap <file.mcbuild.json|.mcassembly.json|.litematic|.schem|.nbt> [--all-rooms] [--corners] [--all-stairs] [--all-floors] [--zone <id>] [--shot "..."] [--shots-file <json>] [--size WxH] [--out-dir <dir>] [--no-markers]
   mcbuild inspect <file.mcbuild.json|.mcassembly.json> [--summary] [--slice-y 0,2,5] [--slice-z N] [--elevation]
   mcbuild validate <file.mcbuild.json|.mcassembly.json>
   mcbuild materials <file.mcbuild.json|.mcassembly.json|.litematic|.schem|.nbt> [--json]
@@ -95,7 +100,7 @@ Usage:
   mcbuild blocks <search-query>
   mcbuild export <file.mcbuild.json|.mcassembly.json> -o <out.litematic|out.schem|out.nbt> [--mc-version 1.21.4]
   mcbuild view [file.mcbuild.json|.mcassembly.json|.litematic|.schem|.nbt] [--port 4173] [--no-open]
-  mcbuild launcher <file.mcbuild.json|.mcassembly.json|.litematic|.schem|.nbt> [-o view_<name>.bat]
+  mcbuild launcher <file.mcbuild.json|.mcassembly.json|.litematic|.schem|.nbt> [-o view_<name>.html]
 `);
 }
 
@@ -216,31 +221,124 @@ function collectResolvedConnectionLines(compiled: CompiledAssembly): Array<{ fro
   return lines;
 }
 
-function createLauncherFile(
+function getAllArgValues(args: string[], flag: string): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === flag && i + 1 < args.length) {
+      out.push(args[i + 1]);
+      i++;
+    } else if (args[i].startsWith(`${flag}=`)) {
+      out.push(args[i].slice(flag.length + 1));
+    }
+  }
+  return out;
+}
+
+function resolveSafeSubpath(baseDir: string, relPath: string): string {
+  const resolvedBase = resolve(baseDir);
+  const candidate = resolve(resolvedBase, relPath);
+  if (candidate !== resolvedBase && !candidate.startsWith(resolvedBase + sep)) {
+    throw new Error(`Path escapes project directory: "${relPath}"`);
+  }
+  return candidate;
+}
+
+function loadAndCompileBlueprintWithAreas(absBuild: string, registry: BlockRegistry) {
+  const bp = parseBuildBlueprint(JSON.parse(readFileSync(absBuild, 'utf8')));
+  const baseDir = dirname(absBuild);
+  return compileBlueprintWithAreasSync(
+    bp,
+    registry,
+    (relPath) => {
+      const absArea = resolveSafeSubpath(baseDir, relPath);
+      if (!existsSync(absArea)) {
+        throw new Error(`Missing area file "${relPath}" referenced by ${basename(absBuild)}`);
+      }
+      return parseAreaBlueprint(JSON.parse(readFileSync(absArea, 'utf8')));
+    },
+    runAllLinters
+  );
+}
+
+function escapeHtmlText(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function createStandaloneHtmlViewer(
   absBuild: string,
   displayTitle: string,
   absOut: string,
   engineRoot: string
 ): void {
-  const bundledCli = join(engineRoot, 'scripts', 'mcbuild.mjs');
-  const sameFolder = resolve(dirname(absOut)) === resolve(dirname(absBuild));
-  const targetExpr = sameFolder ? `%~dp0${basename(absBuild)}` : absBuild;
+  const templatePath = join(engineRoot, 'dist', 'standalone-template.html');
+  if (!existsSync(templatePath)) {
+    throw new Error(
+      `Missing offline HTML viewer template at "${templatePath}". Run "npm run build:offline" first.`
+    );
+  }
 
-  const invokeLine =
-    THIS_FILE.toLowerCase().endsWith('.mjs') || existsSync(bundledCli)
-      ? `node "${THIS_FILE.toLowerCase().endsWith('.mjs') ? THIS_FILE : bundledCli}" view "${targetExpr}"`
-      : `npx tsx "${THIS_FILE}" view "${targetExpr}"`;
+  const lower = absBuild.toLowerCase();
+  let kind: 'json' | 'assembly' | 'litematic' | 'schem' | 'nbt' = 'json';
+  if (lower.endsWith('.mcassembly.json')) kind = 'assembly';
+  else if (lower.endsWith('.litematic')) kind = 'litematic';
+  else if (lower.endsWith('.schem') || lower.endsWith('.schematic')) kind = 'schem';
+  else if (lower.endsWith('.nbt')) kind = 'nbt';
 
-  const batContent = [
-    '@echo off',
-    `title MCBuild 3D Studio - ${displayTitle}`,
-    `echo Starting MCBuild 3D Studio for ${basename(absBuild)}...`,
-    invokeLine,
-    'if errorlevel 1 pause',
-    '',
-  ].join('\r\n');
+  let content: string;
+  let linkedFiles: Record<string, unknown> | undefined;
+  const buildDir = dirname(absBuild);
 
-  writeFileSync(absOut, batContent, 'utf8');
+  if (kind === 'litematic' || kind === 'schem' || kind === 'nbt') {
+    content = readFileSync(absBuild).toString('base64');
+  } else {
+    content = readFileSync(absBuild, 'utf8');
+    const parsedRaw = JSON.parse(content);
+    if (kind === 'assembly') {
+      const assembly = parseAssemblyBlueprint(parsedRaw);
+      linkedFiles = {};
+      for (const modDef of Object.values(assembly.modules)) {
+        if (modDef.file in linkedFiles) continue;
+        const modAbs = resolveSafeSubpath(buildDir, modDef.file);
+        if (!existsSync(modAbs)) {
+          throw new Error(`Missing assembly module file referenced by viewer: "${modDef.file}"`);
+        }
+        linkedFiles[modDef.file] = JSON.parse(readFileSync(modAbs, 'utf8'));
+      }
+    } else {
+      const bp = parseBuildBlueprint(parsedRaw);
+      if (bp.areaFiles && Object.keys(bp.areaFiles).length > 0) {
+        linkedFiles = {};
+        for (const relPath of Object.values(bp.areaFiles)) {
+          if (relPath in linkedFiles) continue;
+          const areaAbs = resolveSafeSubpath(buildDir, relPath);
+          if (!existsSync(areaAbs)) {
+            throw new Error(`Missing area file referenced by viewer: "${relPath}"`);
+          }
+          linkedFiles[relPath] = JSON.parse(readFileSync(areaAbs, 'utf8'));
+        }
+      }
+    }
+  }
+
+  const payload = {
+    filename: basename(absBuild),
+    kind,
+    content,
+    ...(linkedFiles ? { linkedFiles } : {}),
+  };
+  const safeJson = JSON.stringify(payload)
+    .replace(/</g, '\\u003c')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+
+  const safeTitle = escapeHtmlText(displayTitle);
+  const templateHtml = readFileSync(templatePath, 'utf8');
+  const outHtml = templateHtml
+    .replace('/*__MCBUILD_EMBEDDED_BUILD_JSON__*/null', () => safeJson)
+    .replace('<title>MCBuild 3D Studio</title>', () => `<title>MCBuild 3D Studio - ${safeTitle}</title>`);
+
+  mkdirSync(dirname(absOut), { recursive: true });
+  writeFileSync(absOut, outHtml, 'utf8');
 }
 
 function greedyCuboidCompress(grid: VoxelGrid): Array<
@@ -462,7 +560,7 @@ async function runViewCommand(args: string[], engineRoot: string): Promise<void>
       watchers.push(
         watch(baseDir, (_eventType, changedName) => {
           const fname = changedName?.toString() ?? '';
-          if (buildKind === 'assembly') {
+          if (buildKind === 'assembly' || buildKind === 'json') {
             if (fname && !fname.toLowerCase().endsWith('.json')) return;
           } else if (fname && fname !== targetName) {
             return;
@@ -476,6 +574,18 @@ async function runViewCommand(args: string[], engineRoot: string): Promise<void>
         if (existsSync(modulesDir)) {
           watchers.push(
             watch(modulesDir, (_eventType, changedName) => {
+              const fname = changedName?.toString() ?? '';
+              if (fname && !fname.toLowerCase().endsWith('.json')) return;
+              if (debounceTimer) clearTimeout(debounceTimer);
+              debounceTimer = setTimeout(broadcastReload, 200);
+            })
+          );
+        }
+      } else if (buildKind === 'json') {
+        const areasDir = join(baseDir, 'areas');
+        if (existsSync(areasDir)) {
+          watchers.push(
+            watch(areasDir, (_eventType, changedName) => {
               const fname = changedName?.toString() ?? '';
               if (fname && !fname.toLowerCase().endsWith('.json')) return;
               if (debounceTimer) clearTimeout(debounceTimer);
@@ -515,6 +625,32 @@ async function runViewCommand(args: string[], engineRoot: string): Promise<void>
       req.on('close', () => {
         sseClients.delete(res);
       });
+      return;
+    }
+
+    if (reqUrl.pathname === '/__mcbuild_area_file') {
+      const rel = reqUrl.searchParams.get('path') ?? '';
+      if (!absBuildFile || buildKind !== 'json' || !rel) {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Not Found');
+        return;
+      }
+      try {
+        const absArea = safeResolveUnderDir(dirname(absBuildFile), rel);
+        if (!existsSync(absArea)) {
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Area file not found');
+          return;
+        }
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        res.end(readFileSync(absArea, 'utf8'));
+      } catch {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Forbidden');
+      }
       return;
     }
 
@@ -644,7 +780,7 @@ async function runViewCommand(args: string[], engineRoot: string): Promise<void>
 function runLauncherCommand(args: string[], engineRoot: string, registry: BlockRegistry): void {
   const fileArg = args[1];
   if (!fileArg) {
-    throw new Error('Usage: mcbuild launcher <build-file> [-o view_<name>.bat]');
+    throw new Error('Usage: mcbuild launcher <build-file> [-o view_<name>.html]');
   }
   const absBuild = resolve(process.cwd(), fileArg);
   if (!existsSync(absBuild)) {
@@ -654,22 +790,20 @@ function runLauncherCommand(args: string[], engineRoot: string, registry: BlockR
   const kind = detectKind(absBuild);
   if (!kind) {
     throw new Error(
-      `Unsupported build file "${fileArg}". Expected .mcbuild.json, .litematic, .schem, or .nbt.`
+      `Unsupported build file "${fileArg}". Expected .mcbuild.json, .mcassembly.json, .litematic, .schem, or .nbt.`
     );
   }
 
   let displayTitle = basename(absBuild);
   if (kind === 'json') {
-    const rawJson = JSON.parse(readFileSync(absBuild, 'utf8'));
-    const bp = parseBuildBlueprint(rawJson);
-    const compiled = compileBlueprint(bp, registry, runAllLinters);
-    displayTitle = bp.meta.name;
+    const compiled = loadAndCompileBlueprintWithAreas(absBuild, registry);
+    displayTitle = compiled.blueprint.meta.name;
     if (compiled.stats.errorCount > 0) {
       for (const iss of compiled.issues.filter((i) => i.severity === 'error').slice(0, 10)) {
         console.error(`[ERROR] ${iss.code} @ [${iss.pos.join(',')}]: ${iss.message}`);
       }
       throw new Error(
-        `Cannot generate launcher: ${compiled.stats.errorCount} error(s) found in ${absBuild}. Fix errors first.`
+        `Cannot generate viewer HTML: ${compiled.stats.errorCount} error(s) found in ${absBuild}. Fix errors first.`
       );
     }
   } else if (kind === 'assembly') {
@@ -680,7 +814,7 @@ function runLauncherCommand(args: string[], engineRoot: string, registry: BlockR
         console.error(`[ERROR] ${iss.code} @ [${iss.pos.join(',')}]: ${iss.message}`);
       }
       throw new Error(
-        `Cannot generate launcher: ${compiled.stats.errorCount} error(s) found in ${absBuild}. Fix errors first.`
+        `Cannot generate viewer HTML: ${compiled.stats.errorCount} error(s) found in ${absBuild}. Fix errors first.`
       );
     }
   }
@@ -689,11 +823,11 @@ function runLauncherCommand(args: string[], engineRoot: string, registry: BlockR
   const slug = stripSlug(absBuild);
   const absOut = outArg
     ? resolve(process.cwd(), outArg)
-    : join(dirname(absBuild), `view_${slug}.bat`);
+    : join(dirname(absBuild), `view_${slug}.html`);
 
-  createLauncherFile(absBuild, displayTitle, absOut, engineRoot);
-  console.log(`Created click-to-view launcher: ${absOut}`);
-  console.log(`Double-click it to open "${displayTitle}" directly in the 3D Studio.`);
+  createStandaloneHtmlViewer(absBuild, displayTitle, absOut, engineRoot);
+  console.log(`Created offline HTML 3D Studio viewer: ${absOut}`);
+  console.log(`Open or double-click it in any browser to view "${displayTitle}".`);
 }
 
 async function main(): Promise<void> {
@@ -800,11 +934,11 @@ async function main(): Promise<void> {
       totalBlocks = compiled.stats.nonAirBlocks;
       buildName = compiled.assembly.meta.name;
     } else if (kind === 'json') {
-      const bp = parseBuildBlueprint(JSON.parse(readFileSync(absFile, 'utf8')));
-      const g = compileBlueprint(bp, registry).grid;
+      const compiled = loadAndCompileBlueprintWithAreas(absFile, registry);
+      const g = compiled.grid;
       bom = g.computeBillOfMaterials();
       totalBlocks = g.countNonAir();
-      buildName = bp.meta.name;
+      buildName = compiled.blueprint.meta.name;
     } else if (kind === 'litematic') {
       const imp = importLitematic(readFileSync(absFile), registry);
       bom = imp.grid.computeBillOfMaterials();
@@ -956,9 +1090,9 @@ async function main(): Promise<void> {
 
       if (cmd === 'check') {
         if (compiled.stats.errorCount === 0 && !args.includes('--no-launcher')) {
-          const absBat = join(dirname(absBuild), `view_${slug}.bat`);
-          createLauncherFile(absBuild, compiled.assembly.meta.name, absBat, engineRoot);
-          console.log(`Updated launcher -> ${absBat}`);
+          const absHtml = join(dirname(absBuild), `view_${slug}.html`);
+          createStandaloneHtmlViewer(absBuild, compiled.assembly.meta.name, absHtml, engineRoot);
+          console.log(`Updated offline viewer -> ${absHtml}`);
         }
         if (compiled.stats.errorCount > 0) {
           process.exit(1);
@@ -967,11 +1101,12 @@ async function main(): Promise<void> {
       return;
     }
 
-    const rawJson = JSON.parse(readFileSync(absBuild, 'utf8'));
-    const bp = parseBuildBlueprint(rawJson);
-    const compiled = compileBlueprint(bp, registry, runAllLinters);
+    const compiled = loadAndCompileBlueprintWithAreas(absBuild, registry);
+    const bp = compiled.blueprint;
     const spatial = lintSpatial(compiled.grid, registry, bp, compiled.zones);
     const viewsArg = getArgValue(args, '--views');
+    const outDirArg = getArgValue(args, '--out-dir');
+    const useSplit = args.includes('--split') || Boolean(outDirArg);
 
     if (cmd === 'check') {
       console.log(renderBuildSummary(compiled, spatial));
@@ -983,45 +1118,261 @@ async function main(): Promise<void> {
 
     const skipRender = cmd === 'check' && args.includes('--no-render');
     if (!skipRender) {
-      const outPngArg =
-        cmd === 'render'
-          ? getArgValue(args, '-o') ?? getArgValue(args, '--out')
-          : getArgValue(args, '--png');
-      const absPng = outPngArg
-        ? resolve(process.cwd(), outPngArg)
-        : join(dirname(absBuild), `${slug}_preview.png`);
+      if (useSplit) {
+        const splitDir = outDirArg
+          ? resolve(process.cwd(), outDirArg)
+          : join(dirname(absBuild), `${slug}_previews`);
+        mkdirSync(splitDir, { recursive: true });
+        const splitPngs = renderSplitViewsPngs(compiled.grid, {
+          buildName: bp.meta.name,
+          issues: compiled.issues,
+          spatial,
+          zones: compiled.zones,
+          showMarkers: !noMarkers,
+        });
+        for (const item of splitPngs) {
+          writeFileSync(join(splitDir, item.filename), item.png);
+        }
+        console.log(`Rendered ${splitPngs.length} split PNG views -> ${splitDir}`);
+        for (const item of splitPngs) {
+          console.log(`  - ${join(splitDir, item.filename)} (${item.label})`);
+        }
+      } else {
+        const outPngArg =
+          cmd === 'render'
+            ? getArgValue(args, '-o') ?? getArgValue(args, '--out')
+            : getArgValue(args, '--png');
+        const absPng = outPngArg
+          ? resolve(process.cwd(), outPngArg)
+          : join(dirname(absBuild), `${slug}_preview.png`);
 
-      const pngBytes = viewsArg
-        ? renderViewsPng(
-            compiled.grid,
-            viewsArg.split(',').map((s) => s.trim()) as RenderViewSpec[],
-            {
+        const pngBytes = viewsArg
+          ? renderViewsPng(
+              compiled.grid,
+              viewsArg.split(',').map((s) => s.trim()) as RenderViewSpec[],
+              {
+                buildName: bp.meta.name,
+                issues: compiled.issues,
+                spatial,
+                showMarkers: !noMarkers,
+              }
+            )
+          : renderContactSheetPng(compiled.grid, {
               buildName: bp.meta.name,
               issues: compiled.issues,
               spatial,
               showMarkers: !noMarkers,
-            }
-          )
-        : renderContactSheetPng(compiled.grid, {
-            buildName: bp.meta.name,
-            issues: compiled.issues,
-            spatial,
-            showMarkers: !noMarkers,
-          });
-      writeFileSync(absPng, pngBytes);
-      console.log(`Rendered PNG preview -> ${absPng}`);
+            });
+        writeFileSync(absPng, pngBytes);
+        console.log(`Rendered PNG preview -> ${absPng}`);
+      }
     }
 
     if (cmd === 'check') {
       if (compiled.stats.errorCount === 0 && !args.includes('--no-launcher')) {
-        const absBat = join(dirname(absBuild), `view_${slug}.bat`);
-        createLauncherFile(absBuild, bp.meta.name, absBat, engineRoot);
-        console.log(`Updated launcher -> ${absBat}`);
+        const absHtml = join(dirname(absBuild), `view_${slug}.html`);
+        createStandaloneHtmlViewer(absBuild, bp.meta.name, absHtml, engineRoot);
+        console.log(`Updated offline viewer -> ${absHtml}`);
       }
       if (compiled.stats.errorCount > 0) {
         process.exit(1);
       }
     }
+    return;
+  }
+
+  if (cmd === 'snap') {
+    const fileArg = args[1];
+    if (!fileArg) {
+      console.error('Usage: mcbuild snap <file> [--all-rooms] [--corners] [--all-stairs] [--all-floors] [--zone <id>] [--shot "..."] [--shots-file <json>] [--size WxH] [--out-dir <dir>] [--no-markers]');
+      process.exit(1);
+    }
+    const absFile = resolve(process.cwd(), fileArg);
+    if (!existsSync(absFile)) {
+      throw new Error(`Build file not found: ${absFile}`);
+    }
+    const kind = detectKind(absFile);
+    if (!kind) {
+      throw new Error(`Unsupported file extension for snap: "${fileArg}"`);
+    }
+
+    let volume: VoxelVolume;
+    let gridForFloorPlan: VoxelGrid | null = null;
+    let buildName = basename(absFile);
+    let zones: Record<string, ResolvedZone> = {};
+    let issues: LintIssue[] = [];
+    let spatial: SpatialLintResult | null = null;
+    let lightGrid: Uint8Array | undefined;
+
+    if (kind === 'assembly') {
+      const compiled = loadAndCompileAssembly(absFile, registry);
+      volume = compiled.world;
+      buildName = compiled.assembly.meta.name;
+      issues = compiled.issues;
+    } else if (kind === 'json') {
+      const compiled = loadAndCompileBlueprintWithAreas(absFile, registry);
+      volume = compiled.grid;
+      gridForFloorPlan = compiled.grid;
+      buildName = compiled.blueprint.meta.name;
+      zones = compiled.zones;
+      issues = compiled.issues;
+      spatial = lintSpatial(compiled.grid, registry, compiled.blueprint, compiled.zones);
+      lightGrid = computeLightGrid(compiled.grid);
+    } else {
+      const bytes = readFileSync(absFile);
+      const imported =
+        kind === 'litematic'
+          ? importLitematic(bytes, registry)
+          : kind === 'schem'
+            ? importSpongeSchem(bytes, registry)
+            : importVanillaStructure(bytes, registry);
+      volume = imported.grid;
+      gridForFloorPlan = imported.grid;
+      buildName = imported.meta.name || buildName;
+      spatial = lintSpatial(imported.grid, registry);
+      issues = [...lintPhysics(imported.grid, registry), ...lintRedstone(imported.grid, registry), ...spatial.issues];
+      lightGrid = computeLightGrid(imported.grid);
+    }
+
+    const sizeArg = getArgValue(args, '--size');
+    let camW: number | undefined;
+    let camH: number | undefined;
+    if (sizeArg) {
+      const m = /^(\d+)x(\d+)$/i.exec(sizeArg.trim());
+      if (!m) {
+        throw new Error(`Invalid --size "${sizeArg}". Expected WxH (e.g. 800x540).`);
+      }
+      camW = parseInt(m[1], 10);
+      camH = parseInt(m[2], 10);
+    }
+
+    const noMarkers = args.includes('--no-markers');
+    const corners = args.includes('--corners') ? 2 : 1;
+    const zoneFilters = getAllArgValues(args, '--zone');
+    const shotStrings = getAllArgValues(args, '--shot');
+    const shotsFileArg = getArgValue(args, '--shots-file');
+
+    const hasExplicitSelector =
+      args.includes('--all-rooms') ||
+      args.includes('--all-stairs') ||
+      args.includes('--all-floors') ||
+      zoneFilters.length > 0 ||
+      shotStrings.length > 0 ||
+      Boolean(shotsFileArg);
+
+    const wantRooms = args.includes('--all-rooms') || zoneFilters.length > 0 || !hasExplicitSelector;
+    const wantStairs = args.includes('--all-stairs') || !hasExplicitSelector;
+    const wantFloors = args.includes('--all-floors') || !hasExplicitSelector;
+
+    const outDirArg = getArgValue(args, '--out-dir') ?? getArgValue(args, '-o');
+    const outDir = outDirArg
+      ? resolve(process.cwd(), outDirArg)
+      : join(dirname(absFile), `${stripSlug(absFile)}_snaps`);
+    mkdirSync(outDir, { recursive: true });
+
+    const plannedShots: Array<CameraShotSpec & { outFilename: string; zoneName?: string }> = [];
+
+    if (wantRooms) {
+      if (Object.keys(zones).length > 0) {
+        plannedShots.push(
+          ...planRoomCameraShots(volume, zones, {
+            zoneFilter: zoneFilters.length > 0 ? zoneFilters : undefined,
+            corners,
+            width: camW,
+            height: camH,
+          })
+        );
+      } else if (args.includes('--all-rooms') || zoneFilters.length > 0) {
+        console.log('Note: No named zones defined in this build; add top-level "zones" or pass --shot "pos=x,y,z dir=north".');
+      }
+    }
+
+    if (wantStairs && spatial && spatial.stairFlights.length > 0) {
+      plannedShots.push(
+        ...planStairCameraShots(volume, spatial, {
+          width: camW,
+          height: camH,
+        })
+      );
+    }
+
+    for (let i = 0; i < shotStrings.length; i++) {
+      const parsedShot = parseShotSpecString(shotStrings[i], i);
+      plannedShots.push({
+        ...parsedShot,
+        width: camW ?? parsedShot.width,
+        height: camH ?? parsedShot.height,
+      });
+    }
+
+    if (shotsFileArg) {
+      const absShotsFile = resolve(process.cwd(), shotsFileArg);
+      const rawShots = JSON.parse(readFileSync(absShotsFile, 'utf8'));
+      if (!Array.isArray(rawShots)) {
+        throw new Error(`Expected JSON array in --shots-file "${shotsFileArg}"`);
+      }
+      for (let i = 0; i < rawShots.length; i++) {
+        const entry = rawShots[i] as Partial<CameraShotSpec> & { out?: string; outFilename?: string; zoneName?: string };
+        if (!Array.isArray(entry.pos) || entry.pos.length !== 3) {
+          throw new Error(`Invalid shot #${i + 1} in "${shotsFileArg}": missing pos=[x,y,z]`);
+        }
+        const outNameRaw = entry.outFilename ?? entry.out ?? `${entry.id ?? `file_shot_${i + 1}`}.png`;
+        plannedShots.push({
+          id: entry.id ?? `file_shot_${i + 1}`,
+          label: entry.label,
+          pos: entry.pos as [number, number, number],
+          lookAt: entry.lookAt as [number, number, number] | undefined,
+          yaw: entry.yaw,
+          pitch: entry.pitch,
+          fov: entry.fov,
+          width: camW ?? entry.width,
+          height: camH ?? entry.height,
+          maxDist: entry.maxDist,
+          showHud: entry.showHud,
+          zoneName: entry.zoneName,
+          outFilename: outNameRaw.endsWith('.png') ? outNameRaw : `${outNameRaw}.png`,
+        });
+      }
+    }
+
+    const writtenFiles: string[] = [];
+    for (const s of plannedShots) {
+      const res = renderPerspectivePng(
+        volume,
+        { ...s, showMarkers: !noMarkers },
+        { issues, lightGrid, zoneName: s.zoneName }
+      );
+      const safeFilename = basename(s.outFilename);
+      const destPath = join(outDir, safeFilename);
+      writeFileSync(destPath, res.png);
+      writtenFiles.push(destPath);
+      console.log(
+        `  - ${safeFilename} | eye=[${res.adjustedPos.map((n) => n.toFixed(1)).join(',')}]${res.wasNudged ? ' (nudged)' : ''}`
+      );
+    }
+
+    if (wantFloors) {
+      if (gridForFloorPlan) {
+        const floorYs = detectDistinctFloorYs(gridForFloorPlan, zones);
+        for (const fy of floorYs) {
+          const floorPng = renderFloorPlanPng(gridForFloorPlan, fy, {
+            buildName,
+            zones,
+            spatial: spatial ?? undefined,
+            issues,
+            showMarkers: !noMarkers,
+          });
+          const destPath = join(outDir, `floor_y${fy}.png`);
+          writeFileSync(destPath, floorPng);
+          writtenFiles.push(destPath);
+          console.log(`  - floor_y${fy}.png | floorplan Y=${fy}`);
+        }
+      } else if (args.includes('--all-floors')) {
+        console.log('Note: --all-floors 2D floorplans apply to .mcbuild.json / schematics; use --shot or render --focus on .mcassembly.json.');
+      }
+    }
+
+    console.log(`Snapped ${writtenFiles.length} perspective/floorplan image(s) for "${buildName}" -> ${outDir}`);
     return;
   }
 
@@ -1038,9 +1389,8 @@ async function main(): Promise<void> {
       if (compiled.stats.errorCount > 0) process.exit(1);
       return;
     }
-    const rawJson = JSON.parse(readFileSync(absFile, 'utf8'));
-    const bp = parseBuildBlueprint(rawJson);
-    const compiled = compileBlueprint(bp, registry, runAllLinters);
+    const compiled = loadAndCompileBlueprintWithAreas(absFile, registry);
+    const bp = compiled.blueprint;
     const spatial = lintSpatial(compiled.grid, registry, bp, compiled.zones);
 
     if (args.includes('--summary')) {
@@ -1151,9 +1501,8 @@ async function main(): Promise<void> {
       return;
     }
 
-    const rawJson = JSON.parse(readFileSync(absFile, 'utf8'));
-    const bp = parseBuildBlueprint(rawJson);
-    const compiled = compileBlueprint(bp, registry, runAllLinters);
+    const compiled = loadAndCompileBlueprintWithAreas(absFile, registry);
+    const bp = compiled.blueprint;
     const meta: SchematicMeta = {
       name: bp.meta.name,
       author: bp.meta.author,

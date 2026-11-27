@@ -7,6 +7,7 @@ import {
   type Resources,
   type UV,
 } from 'deepslate';
+import { inflate } from 'pako';
 import { BlockRegistry } from '../../core/registry/block-registry.ts';
 import type { RawBlocksJson } from '../../core/types.ts';
 import { getBlockFlagsForRender } from './tint-colors.ts';
@@ -16,12 +17,28 @@ export interface DeepslateResourcesBundle {
   registry: BlockRegistry;
 }
 
+interface OfflineMcBuildAssets {
+  atlasPngBase64: string;
+  mcmetaGzipBase64: string;
+}
+
 let cachedPromise: Promise<DeepslateResourcesBundle> | null = null;
+
+function decodeBase64ToBytes(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes;
+}
 
 function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
-    img.crossOrigin = 'anonymous';
+    if (!src.startsWith('data:')) {
+      img.crossOrigin = 'anonymous';
+    }
     img.onload = () => resolve(img);
     img.onerror = (e) => reject(new Error(`Failed to load ${src}: ${String(e)}`));
     img.src = src;
@@ -32,25 +49,52 @@ export function loadDeepslateResources(): Promise<DeepslateResourcesBundle> {
   if (cachedPromise) return cachedPromise;
 
   cachedPromise = (async () => {
-    const [blocksJson, blockDefsJson, modelsJson, atlasJson, atlasImg] = await Promise.all([
-      fetch('/mcmeta/blocks.json').then((r) => {
-        if (!r.ok) throw new Error(`HTTP ${r.status} loading /mcmeta/blocks.json`);
-        return r.json() as Promise<RawBlocksJson>;
-      }),
-      fetch('/mcmeta/block_definitions.json').then((r) => {
-        if (!r.ok) throw new Error(`HTTP ${r.status} loading /mcmeta/block_definitions.json`);
-        return r.json() as Promise<Record<string, unknown>>;
-      }),
-      fetch('/mcmeta/models.json').then((r) => {
-        if (!r.ok) throw new Error(`HTTP ${r.status} loading /mcmeta/models.json`);
-        return r.json() as Promise<Record<string, unknown>>;
-      }),
-      fetch('/mcmeta/atlas.json').then((r) => {
-        if (!r.ok) throw new Error(`HTTP ${r.status} loading /mcmeta/atlas.json`);
-        return r.json() as Promise<Record<string, [number, number, number, number]>>;
-      }),
-      loadImage('/mcmeta/atlas.png'),
-    ]);
+    const offlineAssets = (
+      window as unknown as { __MCBUILD_OFFLINE_ASSETS__?: OfflineMcBuildAssets }
+    ).__MCBUILD_OFFLINE_ASSETS__;
+
+    let blocksJson: RawBlocksJson;
+    let blockDefsJson: Record<string, unknown>;
+    let modelsJson: Record<string, unknown>;
+    let atlasJson: Record<string, [number, number, number, number]>;
+    let atlasImg: HTMLImageElement;
+
+    if (offlineAssets) {
+      const jsonText = inflate(decodeBase64ToBytes(offlineAssets.mcmetaGzipBase64), {
+        to: 'string',
+      });
+      const packed = JSON.parse(jsonText) as {
+        blocks: RawBlocksJson;
+        blockDefinitions: Record<string, unknown>;
+        models: Record<string, unknown>;
+        atlas: Record<string, [number, number, number, number]>;
+      };
+      blocksJson = packed.blocks;
+      blockDefsJson = packed.blockDefinitions;
+      modelsJson = packed.models;
+      atlasJson = packed.atlas;
+      atlasImg = await loadImage(`data:image/png;base64,${offlineAssets.atlasPngBase64}`);
+    } else {
+      [blocksJson, blockDefsJson, modelsJson, atlasJson, atlasImg] = await Promise.all([
+        fetch('/mcmeta/blocks.json').then((r) => {
+          if (!r.ok) throw new Error(`HTTP ${r.status} loading /mcmeta/blocks.json`);
+          return r.json() as Promise<RawBlocksJson>;
+        }),
+        fetch('/mcmeta/block_definitions.json').then((r) => {
+          if (!r.ok) throw new Error(`HTTP ${r.status} loading /mcmeta/block_definitions.json`);
+          return r.json() as Promise<Record<string, unknown>>;
+        }),
+        fetch('/mcmeta/models.json').then((r) => {
+          if (!r.ok) throw new Error(`HTTP ${r.status} loading /mcmeta/models.json`);
+          return r.json() as Promise<Record<string, unknown>>;
+        }),
+        fetch('/mcmeta/atlas.json').then((r) => {
+          if (!r.ok) throw new Error(`HTTP ${r.status} loading /mcmeta/atlas.json`);
+          return r.json() as Promise<Record<string, [number, number, number, number]>>;
+        }),
+        loadImage('/mcmeta/atlas.png'),
+      ]);
+    }
 
     // TextureAtlas requires power-of-two square or power-of-two dims (2048x1520 -> 2048x2048)
     const texSize = upperPowerOfTwo(Math.max(atlasImg.width, atlasImg.height));

@@ -90,7 +90,7 @@ Design each unique module (`16–96` blocks) using the full `/mcbuild` v1.1 blue
    node "<skill-dir>/scripts/mcbuild.mjs" export "<project-dir>/<slug>.mcassembly.json" -o "<project-dir>/<slug>.litematic"
    node "<skill-dir>/scripts/mcbuild.mjs" export "<project-dir>/<slug>.mcassembly.json" -o "<project-dir>/<slug>.schem"
    ```
-7. Tell the user how to double-click **`view_<slug>.bat`** to open the 3D Studio with:
+7. Tell the user how to open or double-click offline **`view_<slug>.html`** (or launch `python "<skill-dir>/launch_studio.py" "<project-dir>/<slug>.mcassembly.json"` for Live SSE Hot-Reload) to open the 3D Studio with:
    - **Wing Switcher & Walk Here** (snap orbit or enter First-Person Walk mode right inside any placed building or tower),
    - **Y-Slice & Live SSE Hot-Reload** (automatically watches both `<slug>.mcassembly.json` and `modules/*.mcbuild.json`),
    - **Multi-Region `.litematic` Export** (each named wing / wall segment exports as its own bounded Litematica sub-region — zero empty courtyard air bloat!).
@@ -171,8 +171,11 @@ Design each unique module (`16–96` blocks) using the full `/mcbuild` v1.1 blue
 # Scaffold a project workspace
 node "<skill-dir>/scripts/mcbuild.mjs" init-assembly <project-dir> --size 320x84x320 --name "Name"
 
-# Compile, lint modules + seams, render 6-panel overview PNG, and generate view_<slug>.bat
+# Compile, lint modules + seams, render 6-panel overview PNG, and generate view_<slug>.html
 node "<skill-dir>/scripts/mcbuild.mjs" check <file.mcassembly.json> [--no-render] [--no-launcher] [--png out.png]
+
+# Optional eye-level perspective shots into any courtyard/hall (when requested)
+node "<skill-dir>/scripts/mcbuild.mjs" snap <file.mcassembly.json> --shot "pos=x,y,z dir=north" --out-dir snaps
 
 # Stage 1 wireframe massing or Stage 3 close-up crop
 node "<skill-dir>/scripts/mcbuild.mjs" render <file.mcassembly.json> --wireframe -o wireframe.png
