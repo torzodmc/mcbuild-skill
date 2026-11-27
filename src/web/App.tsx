@@ -114,6 +114,17 @@ function decodeBase64ToBytes(b64: string): Uint8Array {
   return bytes;
 }
 
+function cleanUploadedJsonText(raw: string): string {
+  const trimmed = raw.replace(/^\uFEFF/, '').trim();
+  const fullFence = /^```(?:json)?\s*\r?\n([\s\S]*?)\r?\n```\s*$/i.exec(trimmed);
+  if (fullFence) return fullFence[1].trim();
+  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) {
+    const innerFence = /```(?:json)?\s*\r?\n([\s\S]*?)\r?\n```/i.exec(trimmed);
+    if (innerFence) return innerFence[1].trim();
+  }
+  return trimmed;
+}
+
 export function App() {
   const [bundle, setBundle] = useState<DeepslateResourcesBundle | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -154,6 +165,7 @@ export function App() {
   const [exportOpen, setExportOpen] = useState(false);
   const [draggingFile, setDraggingFile] = useState(false);
   const [ctrl, setCtrl] = useState<ViewportController | null>(null);
+  const [focusEditorSeq, setFocusEditorSeq] = useState(0);
 
   const activeGrid: VoxelVolume | null =
     compiledAssembly?.world ??
@@ -246,6 +258,7 @@ export function App() {
         }
       } catch (err) {
         setCompileError(err instanceof Error ? err.message : String(err));
+        setFocusEditorSeq((s) => s + 1);
       }
     },
     [bundle]
@@ -281,11 +294,16 @@ export function App() {
       preserveCamera = false,
       linkedFilesOverride?: Record<string, unknown>
     ) => {
-      if (!resBundle) return;
+      if (!resBundle) {
+        setCompileError('Still loading Minecraft 1.21.4 block assets — please try again in a moment.');
+        setFocusEditorSeq((s) => s + 1);
+        return;
+      }
       try {
-        const parsedRaw = JSON.parse(text);
+        const cleanedText = cleanUploadedJsonText(text);
+        const parsedRaw = JSON.parse(cleanedText);
         if (parsedRaw && typeof parsedRaw === 'object' && 'modules' in parsedRaw && 'placements' in parsedRaw) {
-          void compileAssemblyJsonText(text, resBundle, preserveCamera, linkedFilesOverride);
+          void compileAssemblyJsonText(cleanedText, resBundle, preserveCamera, linkedFilesOverride);
           return;
         }
         const bp = parseBuildBlueprint(parsedRaw);
@@ -309,13 +327,17 @@ export function App() {
             runLinters
           )
             .then((res) => applyCompiledBuild(res, preserveCamera))
-            .catch((err) => setCompileError(err instanceof Error ? err.message : String(err)));
+            .catch((err) => {
+              setCompileError(err instanceof Error ? err.message : String(err));
+              setFocusEditorSeq((s) => s + 1);
+            });
           return;
         }
         const res = compileBlueprint(bp, resBundle.registry, runLinters);
         applyCompiledBuild(res, preserveCamera);
       } catch (err) {
         setCompileError(err instanceof Error ? err.message : String(err));
+        setFocusEditorSeq((s) => s + 1);
       }
     },
     [applyCompiledBuild, bundle, compileAssemblyJsonText]
@@ -514,14 +536,18 @@ export function App() {
   }, []);
 
   const handleUploadFile = async (file: File) => {
-    if (!bundle) return;
+    if (!bundle) {
+      setCompileError('Still loading Minecraft 1.21.4 block assets — please try uploading again in a moment.');
+      setFocusEditorSeq((s) => s + 1);
+      return;
+    }
     const lower = file.name.toLowerCase();
     try {
-      if (lower.endsWith('.json')) {
-        const text = await file.text();
+      if (lower.endsWith('.json') || lower.endsWith('.txt')) {
+        const cleaned = cleanUploadedJsonText(await file.text());
         setSelectedSampleId('custom');
-        setJsonSource(text);
-        compileJsonText(text, bundle);
+        setJsonSource(cleaned);
+        compileJsonText(cleaned, bundle);
         return;
       }
 
@@ -539,6 +565,7 @@ export function App() {
       loadBinarySchematicBuffer(buf, file.name, kind, bundle);
     } catch (err) {
       setCompileError(err instanceof Error ? err.message : String(err));
+      setFocusEditorSeq((s) => s + 1);
     }
   };
 
@@ -587,6 +614,36 @@ export function App() {
         hasGrid={Boolean(activeGrid)}
         liveStatus={liveStatus}
       />
+
+      {compileError && (
+        <div
+          role="alert"
+          className="flex shrink-0 items-start justify-between gap-3 border-b border-red-500/40 bg-red-950/85 px-4 py-2.5 text-xs text-red-100"
+        >
+          <div className="min-w-0 flex-1">
+            <div className="font-semibold text-red-300">Failed to load / compile blueprint</div>
+            <pre className="mt-1 max-h-24 overflow-y-auto whitespace-pre-wrap font-mono text-[11px] text-red-200/95">
+              {compileError}
+            </pre>
+          </div>
+          <div className="flex shrink-0 items-center gap-2 pt-0.5">
+            <button
+              type="button"
+              onClick={() => setFocusEditorSeq((s) => s + 1)}
+              className="rounded border border-red-400/50 bg-red-900/60 px-2.5 py-1 text-[11px] font-medium text-red-100 hover:bg-red-800/80"
+            >
+              Open Blueprint Tab
+            </button>
+            <button
+              type="button"
+              onClick={() => setCompileError(null)}
+              className="rounded border border-slate-700 bg-slate-900/80 px-2.5 py-1 text-[11px] text-slate-300 hover:bg-slate-800"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       <main className="relative flex flex-1 flex-col lg:flex-row min-h-0">
         <div className="relative flex-1 min-h-[280px] lg:min-h-0">
@@ -751,6 +808,7 @@ export function App() {
           issues={activeIssues}
           jsonSource={jsonSource}
           compileError={compileError}
+          focusEditorSeq={focusEditorSeq}
           onChangeJsonSource={setJsonSource}
           onRecompile={(override) => compileJsonText(override ?? jsonSource)}
           onFocusVoxel={(pos) => {

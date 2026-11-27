@@ -524,15 +524,29 @@ export const BuildOpSchema: z.ZodType<BuildOp, z.ZodTypeDef, unknown> = z.discri
   ClearanceOpSchema,
 ]);
 
-export const ZoneOpeningSchema = z.object({
-  id: z.string().min(1),
-  pos: Vec3ExprSchema,
-  facing: HorizontalDirSchema,
-  width: z.number().int().min(1).max(8).default(1),
-  height: z.number().int().min(2).max(8).default(2),
-  kind: z.enum(['door', 'archway', 'stair_entry', 'stair_exit', 'window']).default('door'),
-  connectsTo: z.string().min(1).optional(),
-});
+export const ZoneOpeningSchema = z
+  .object({
+    id: z.string().min(1).optional(),
+    pos: Vec3ExprSchema,
+    facing: HorizontalDirSchema.default('south'),
+    width: z.number().int().min(1).max(8).default(1),
+    height: z.number().int().min(2).max(8).default(2),
+    kind: z
+      .enum(['door', 'archway', 'stair_entry', 'stair_exit', 'window', 'stairway'])
+      .default('door'),
+    connectsTo: z.string().min(1).optional(),
+    connect: z.string().min(1).optional(),
+  })
+  .transform(({ connect, connectsTo, kind, ...rest }) => ({
+    ...rest,
+    kind: (kind === 'stairway' ? 'stair_entry' : kind) as
+      | 'door'
+      | 'archway'
+      | 'stair_entry'
+      | 'stair_exit'
+      | 'window',
+    ...(connectsTo ?? connect ? { connectsTo: connectsTo ?? connect } : {}),
+  }));
 
 export const ZoneDefSchema = z.object({
   from: Vec3ExprSchema,

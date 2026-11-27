@@ -190,4 +190,45 @@ describe('Area Partitioning, Boundary Clipping & Shell Lock', () => {
     // garden fence placed via $zcx/$zcz
     expect(compiled.grid.getName(12, 1, 6)).toBe('minecraft:oak_fence');
   });
+
+  it('normalizes shorthand zone openings (optional id/facing, connect alias, stairway kind) for standalone prompts', () => {
+    const bp = parseBuildBlueprint({
+      version: '1.1',
+      meta: { name: 'Standalone Shorthand Openings', size: [16, 8, 16], mode: 'aesthetic' },
+      zones: {
+        foyer: {
+          kind: 'hallway',
+          floorY: 1,
+          from: [3, 1, 9],
+          to: [7, 5, 13],
+          openings: [{ pos: [5, 1, 9], kind: 'door', connect: 'main_hall' }],
+        },
+        main_hall: {
+          kind: 'room',
+          floorY: 1,
+          from: [3, 1, 3],
+          to: [12, 5, 9],
+          openings: [{ pos: [8, 1, 6], kind: 'stairway' }],
+        },
+      },
+      passes: [
+        {
+          id: 'shell',
+          ops: [{ op: 'box', from: [3, 0, 3], to: [12, 0, 13], block: 'oak_planks' }],
+        },
+      ],
+    });
+
+    const compiled = compileBlueprint(bp, registry);
+    expect(compiled.zones.foyer.openings?.[0]).toMatchObject({
+      id: 'opening_1',
+      facing: 'south',
+      kind: 'door',
+      connectsTo: 'main_hall',
+    });
+    expect(compiled.zones.main_hall.openings?.[0]).toMatchObject({
+      id: 'opening_1',
+      kind: 'stair_entry',
+    });
+  });
 });

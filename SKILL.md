@@ -20,7 +20,7 @@ Follow this closed-loop engineering cycle for **every** build:
 ### 1. Plan Architecture, Proportions & Interior Area Partitioning
 1. Choose `meta.mode`: `"aesthetic"`, `"technical"`, or `"hybrid"` and check `meta.size` (`[W, H, D]`) leaves `>= 1–2` margin around overhangs/plinths.
 2. Verify authentic block IDs using `node "<MCBUILD_CLI>" blocks <query>` whenever unsure about a 1.21.4 block name or state property.
-3. Parameterize dimensions in top-level **`vars`** (e.g., `"w": 14, "h": 11, "d": 12`) and partition multi-room or multi-story builds into explicit **`zones`** (`"room"`, `"hallway"`, `"stairwell"`, `"farm_bay"`, `"exterior"`) with `"floorY"`, optional `"parent"`, `"allowOverlap": false`, and `"openings": [{ "pos": [...], "kind": "door"|"archway"|"stairway"|"window" }]`.
+3. Parameterize dimensions in top-level **`vars`** (e.g., `"w": 14, "h": 11, "d": 12`) and partition multi-room or multi-story builds into explicit **`zones`** (`"room"`, `"hallway"`, `"stairwell"`, `"farm_bay"`, `"exterior"`) with `"floorY"`, optional `"parent"`, `"allowOverlap": false`, and `"openings": [{ "id": "...", "pos": [...], "facing": "north"|"south"|"east"|"west", "kind": "door"|"archway"|"stair_entry"|"stair_exit"|"window", "connectsTo": "..." }]`.
    - For complex buildings with many distinct rooms, you may also store per-area ops in separate **`areas/<room>.mcarea.json`** files referenced by top-level `"areaFiles": { "<zoneName>": "areas/<room>.mcarea.json" }`.
    - Use **`in_zone`** with `"clip": "interior"` (or `"bounds"`), `"protectShell": true`, and `"protectOpenings": true` when working inside an individual room/floor so interior edits NEVER clip neighboring rooms or punch through exterior walls, floor decks, stairwells, or doorways!
    - **Creative Freedom:** Interior furnishing/detail minimums are **never forced** by the linter — keep decoration levels aligned with the user's request while clean room partitioning guarantees connected, bug-free interiors.
@@ -85,11 +85,11 @@ Explain briefly to the user:
   "zones": {
     "foyer": {
       "kind": "hallway", "floorY": 1, "from": [3, 1, 9], "to": [7, 5, 13],
-      "openings": [{ "pos": [5, 1, 9], "kind": "door", "connect": "main_hall" }]
+      "openings": [{ "id": "foyer_to_hall", "pos": [5, 1, 9], "facing": "north", "kind": "door", "connectsTo": "main_hall" }]
     },
     "main_hall": {
       "kind": "room", "floorY": 1, "from": [3, 1, 3], "to": ["3 + $wingW", 5, 9],
-      "openings": [{ "pos": [5, 1, 9], "kind": "door", "connect": "foyer" }]
+      "openings": [{ "id": "hall_to_foyer", "pos": [5, 1, 9], "facing": "south", "kind": "door", "connectsTo": "foyer" }]
     }
   },
   "areaFiles": { "optional_split_room": "areas/study.mcarea.json" },

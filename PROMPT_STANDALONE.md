@@ -36,17 +36,16 @@ Return **one** valid JSON code block conforming strictly to the schema below (de
       "floorY": 1,
       "from": [3, 1, 10],
       "to": [7, 5, 14],
-      "openings": [{ "pos": [5, 1, 10], "kind": "door", "connect": "main_hall" }]
+      "openings": [{ "id": "foyer_to_hall", "pos": [5, 1, 10], "facing": "north", "kind": "door", "connectsTo": "main_hall" }]
     },
     "main_hall": {
       "kind": "room",
       "floorY": 1,
       "from": [3, 1, 3],
       "to": ["3 + $wingW", "$floorY + $wallH", 9],
-      "openings": [{ "pos": [5, 1, 10], "kind": "door", "connect": "entry_foyer" }]
+      "openings": [{ "id": "hall_to_foyer", "pos": [5, 1, 10], "facing": "south", "kind": "door", "connectsTo": "entry_foyer" }]
     }
   },
-  "areaFiles": {},
   "palettes": {
     "$wall": [
       { "block": "stone_bricks", "weight": 70 },
@@ -67,7 +66,7 @@ Return **one** valid JSON code block conforming strictly to the schema below (de
 
 ### Expressions, Zones & Protection
 - **Parametric Formulas (`vars`):** Use safe formula strings (`"$var + 1"`, `"floor($wingW / 2)"`, `"ceil(...)"`, `"round(...)"`, `"abs(...)"`, `"min(...)"`, `"max(...)"`) in `[x, y, z]`, `count`, `height`, `steps`, or `planeCoord`.
-- **`in_zone` (Border & Shell Locks):** `{ "op": "in_zone", "zone": "main_hall", "clip": "interior" | "bounds" | "none", "protectShell": true, "protectOpenings": true, "ops": [...] }` shifts child coords relative to `zone.from`, auto-binds `$zw`, `$zh`, `$zd`, `$zcx`, `$zcz`, keeps room writes inside the zone without spilling into adjacent rooms, and protects perimeter walls and doorways against accidental overwriting! (Note: optional `areaFiles` also supports modular `areas/*.mcarea.json` area files.)
+- **`in_zone` (Border & Shell Locks):** `{ "op": "in_zone", "zone": "main_hall", "clip": "interior" | "bounds" | "none", "protectShell": true, "protectOpenings": true, "ops": [...] }` shifts child coords relative to `zone.from`, auto-binds `$zw`, `$zh`, `$zd`, `$zcx`, `$zcz`, keeps room writes inside the zone without spilling into adjacent rooms, and protects perimeter walls and doorways against accidental overwriting!
 - **Masks (`mask`):** `"mask": "only_air"`, `"mask": "replace_all"`, `{ "only": [...] }`, or `{ "except": ["$roof", "stripped_spruce_log", "spruce_door"] }`.
 - **`clearance`:** `{ "op": "clearance", "from": [...], "to": [...], "label": "stair_entry", "enforce": "block" | "warn", "carve": true }` reserves walkways, door swings, and stairheads against accidental collisions.
 

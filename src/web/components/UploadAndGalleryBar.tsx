@@ -119,7 +119,7 @@ export function UploadAndGalleryBar({
         <input
           ref={inputRef}
           type="file"
-          accept=".json,.mcbuild.json,.litematic,.schem,.nbt"
+          accept=".json,.mcbuild.json,.mcassembly.json,.litematic,.schem,.nbt,.txt"
           className="hidden"
           onChange={(e) => {
             const file = e.target.files?.[0];

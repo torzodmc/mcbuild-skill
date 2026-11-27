@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -17,6 +17,7 @@ interface InspectorTabsProps {
   issues: LintIssue[];
   jsonSource: string;
   compileError: string | null;
+  focusEditorSeq?: number;
   onChangeJsonSource: (next: string) => void;
   onRecompile: (overrideJson?: string) => void;
   onFocusVoxel: (pos: Vec3) => void;
@@ -31,6 +32,7 @@ export function InspectorTabs({
   issues,
   jsonSource,
   compileError,
+  focusEditorSeq,
   onChangeJsonSource,
   onRecompile,
   onFocusVoxel,
@@ -38,6 +40,12 @@ export function InspectorTabs({
   const [activeTab, setActiveTab] = useState<TabId>('materials');
   const [search, setSearch] = useState('');
   const [copiedBom, setCopiedBom] = useState(false);
+
+  useEffect(() => {
+    if (focusEditorSeq && focusEditorSeq > 0) {
+      setActiveTab('editor');
+    }
+  }, [focusEditorSeq]);
 
   const filteredMaterials = useMemo(() => {
     if (!stats) return [];
@@ -158,6 +166,9 @@ export function InspectorTabs({
         >
           <Code2 className="h-3.5 w-3.5" />
           <span>Blueprint</span>
+          {compileError && (
+            <span className="h-1.5 w-1.5 rounded-full bg-red-400" title="Compile error" />
+          )}
         </button>
       </div>
 

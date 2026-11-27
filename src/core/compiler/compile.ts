@@ -409,8 +409,8 @@ export function compileBlueprint(
     const t = resolveVec3Expr(zDef.to, resolvedVars);
     const b = normalizeBoxBounds(f, t);
     const floorY = zDef.floorY !== undefined ? evalIntExpr(zDef.floorY, resolvedVars) : undefined;
-    const openings: ResolvedZoneOpening[] | undefined = zDef.openings?.map((op) => ({
-      id: op.id,
+    const openings: ResolvedZoneOpening[] | undefined = zDef.openings?.map((op, idx) => ({
+      id: op.id ?? `opening_${idx + 1}`,
       pos: resolveVec3Expr(op.pos, resolvedVars),
       facing: op.facing,
       width: op.width,
