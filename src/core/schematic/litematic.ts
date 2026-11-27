@@ -1,11 +1,13 @@
 import type {
   CanonicalBlockState,
+  ResolvedPlacement,
   SchematicMeta,
   TileEntityData,
   Vec3,
 } from '../types.ts';
 import type { BlockRegistry } from '../registry/block-registry.ts';
-import { VoxelGrid, isAirName } from '../voxel-grid.ts';
+import type { SparseChunkGrid } from '../sparse-grid.ts';
+import { AIR_STATE, VoxelGrid, isAirName } from '../voxel-grid.ts';
 import {
   type NbtCompoundTag,
   type NbtTag,
@@ -222,6 +224,201 @@ export function exportLitematic(grid: VoxelGrid, meta: SchematicMeta): Uint8Arra
     Regions: nbtCompound({
       [regionName]: regionTag,
     }),
+  });
+
+  return encodeNbt('', root, true);
+}
+
+/**
+ * Encodes a stitched SparseChunkGrid into a native multi-region Litematica `.litematic` file.
+ * Each placed module wing/bay becomes its own tightly-bounded named Litematica region,
+ * and remaining site/terrain blocks are grouped by 64x64 sectors — storing zero empty courtyard air.
+ */
+export function exportMultiRegionLitematic(
+  world: SparseChunkGrid,
+  placements: ResolvedPlacement[],
+  meta: SchematicMeta
+): Uint8Array {
+  const [wsx, wsy, wsz] = world.size;
+  const bounds = world.getNonAirBounds();
+  if (!bounds) {
+    return exportLitematic(new VoxelGrid([1, 1, 1]), meta);
+  }
+
+  // Index placements by 16x16x16 chunk key for O(1) ownership lookup (preserving z-order priority)
+  const chunkPlacements = new Map<number, number[]>();
+  const addChunkPlacement = (cx: number, cy: number, cz: number, pOrder: number) => {
+    const key = (cy << 12) | (cz << 6) | cx;
+    const list = chunkPlacements.get(key);
+    if (list) list.push(pOrder);
+    else chunkPlacements.set(key, [pOrder]);
+  };
+
+  for (let i = 0; i < placements.length; i++) {
+    const pl = placements[i];
+    const cx0 = Math.max(0, pl.from[0] >> 4);
+    const cy0 = Math.max(0, pl.from[1] >> 4);
+    const cz0 = Math.max(0, pl.from[2] >> 4);
+    const cx1 = Math.min((wsx - 1) >> 4, pl.to[0] >> 4);
+    const cy1 = Math.min((wsy - 1) >> 4, pl.to[1] >> 4);
+    const cz1 = Math.min((wsz - 1) >> 4, pl.to[2] >> 4);
+    for (let cy = cy0; cy <= cy1; cy++) {
+      for (let cz = cz0; cz <= cz1; cz++) {
+        for (let cx = cx0; cx <= cx1; cx++) {
+          addChunkPlacement(cx, cy, cz, i);
+        }
+      }
+    }
+  }
+
+  interface RegionBucket {
+    name: string;
+    minX: number;
+    minY: number;
+    minZ: number;
+    maxX: number;
+    maxY: number;
+    maxZ: number;
+    voxels: Array<{ wx: number; wy: number; wz: number; pIdx: number }>;
+    tileEntities: TileEntityData[];
+  }
+
+  const buckets = new Map<string, RegionBucket>();
+  const sectorSize = 64;
+
+  const findRegionName = (wx: number, wy: number, wz: number): string => {
+    const cKey = ((wy >> 4) << 12) | ((wz >> 4) << 6) | (wx >> 4);
+    const candidates = chunkPlacements.get(cKey);
+    if (candidates) {
+      for (let k = candidates.length - 1; k >= 0; k--) {
+        const pl = placements[candidates[k]];
+        if (
+          wx >= pl.from[0] &&
+          wx <= pl.to[0] &&
+          wy >= pl.from[1] &&
+          wy <= pl.to[1] &&
+          wz >= pl.from[2] &&
+          wz <= pl.to[2]
+        ) {
+          return pl.id;
+        }
+      }
+    }
+    return `Site_${Math.floor(wx / sectorSize)}_${Math.floor(wz / sectorSize)}`;
+  };
+
+  world.forEachNonAir((wx, wy, wz, _state, wIdx) => {
+    const rName = findRegionName(wx, wy, wz);
+    const pIdx = world.getPaletteIndex(wx, wy, wz);
+    let bucket = buckets.get(rName);
+    if (!bucket) {
+      bucket = {
+        name: rName,
+        minX: wx,
+        minY: wy,
+        minZ: wz,
+        maxX: wx,
+        maxY: wy,
+        maxZ: wz,
+        voxels: [],
+        tileEntities: [],
+      };
+      buckets.set(rName, bucket);
+    } else {
+      if (wx < bucket.minX) bucket.minX = wx;
+      if (wy < bucket.minY) bucket.minY = wy;
+      if (wz < bucket.minZ) bucket.minZ = wz;
+      if (wx > bucket.maxX) bucket.maxX = wx;
+      if (wy > bucket.maxY) bucket.maxY = wy;
+      if (wz > bucket.maxZ) bucket.maxZ = wz;
+    }
+    bucket.voxels.push({ wx, wy, wz, pIdx });
+
+    const te = world.tileEntities.get(wIdx);
+    if (te) bucket.tileEntities.push(te);
+  });
+
+  const encOriginX = bounds.min[0];
+  const encOriginY = bounds.min[1];
+  const encOriginZ = bounds.min[2];
+  const encSizeX = Math.max(1, bounds.max[0] - encOriginX + 1);
+  const encSizeY = Math.max(1, bounds.max[1] - encOriginY + 1);
+  const encSizeZ = Math.max(1, bounds.max[2] - encOriginZ + 1);
+
+  const regionsObj: Record<string, NbtTag> = {};
+  let totalVolume = 0;
+
+  for (const bucket of buckets.values()) {
+    const rx = bucket.maxX - bucket.minX + 1;
+    const ry = bucket.maxY - bucket.minY + 1;
+    const rz = bucket.maxZ - bucket.minZ + 1;
+    const regVol = rx * ry * rz;
+    totalVolume += regVol;
+
+    // Build compact local palette containing only blockstates actually inside this region
+    const localPalette: CanonicalBlockState[] = [AIR_STATE];
+    const worldToLocalPalette = new Map<number, number>([[0, 0]]);
+    const data = new Uint16Array(regVol);
+
+    for (const v of bucket.voxels) {
+      let localP = worldToLocalPalette.get(v.pIdx);
+      if (localP === undefined) {
+        localP = localPalette.length;
+        localPalette.push(world.palette[v.pIdx]);
+        worldToLocalPalette.set(v.pIdx, localP);
+      }
+      const lx = v.wx - bucket.minX;
+      const ly = v.wy - bucket.minY;
+      const lz = v.wz - bucket.minZ;
+      data[lx + lz * rx + ly * rx * rz] = localP;
+    }
+
+    const bitsPerEntry = Math.max(2, Math.ceil(Math.log2(Math.max(2, localPalette.length))));
+    const packedLongs = packLitematicLongs(data, bitsPerEntry);
+    const paletteNbt = localPalette.map(stateToPaletteNbt);
+    const tileEntitiesNbt = bucket.tileEntities.map((te) =>
+      tileEntityToNbt({
+        ...te,
+        pos: [te.pos[0] - bucket.minX, te.pos[1] - bucket.minY, te.pos[2] - bucket.minZ],
+      })
+    );
+
+    regionsObj[bucket.name] = nbtCompound({
+      Position: nbtCompound({
+        x: nbtInt(bucket.minX - encOriginX),
+        y: nbtInt(bucket.minY - encOriginY),
+        z: nbtInt(bucket.minZ - encOriginZ),
+      }),
+      Size: nbtCompound({ x: nbtInt(rx), y: nbtInt(ry), z: nbtInt(rz) }),
+      BlockStatePalette: nbtList(NbtTagType.Compound, paletteNbt),
+      BlockStates: nbtLongArray(packedLongs),
+      Entities: nbtList(NbtTagType.Compound, []),
+      PendingBlockTicks: nbtList(NbtTagType.Compound, []),
+      PendingFluidTicks: nbtList(NbtTagType.Compound, []),
+      TileEntities: nbtList(NbtTagType.Compound, tileEntitiesNbt),
+    });
+  }
+
+  const now = BigInt(meta.timeCreated ?? Date.now());
+  const modified = BigInt(meta.timeModified ?? Date.now());
+  const regionNames = Object.keys(regionsObj);
+
+  const root = nbtCompound({
+    Version: nbtInt(6),
+    SubVersion: nbtInt(1),
+    MinecraftDataVersion: nbtInt(meta.mcDataVersion || 4189),
+    Metadata: nbtCompound({
+      Author: nbtString(meta.author || 'MCBuild Architect'),
+      Description: nbtString(meta.description || ''),
+      EnclosingSize: nbtCompound({ x: nbtInt(encSizeX), y: nbtInt(encSizeY), z: nbtInt(encSizeZ) }),
+      Name: nbtString(meta.name || 'Assembly'),
+      RegionCount: nbtInt(regionNames.length),
+      TimeCreated: nbtLong(now),
+      TimeModified: nbtLong(modified),
+      TotalBlocks: nbtInt(world.countNonAir()),
+      TotalVolume: nbtInt(totalVolume),
+    }),
+    Regions: nbtCompound(regionsObj),
   });
 
   return encodeNbt('', root, true);

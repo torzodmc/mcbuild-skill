@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { Download, X } from 'lucide-react';
-import { MC_DATA_VERSIONS, type SchematicMeta } from '../../core/types.ts';
-import type { VoxelGrid } from '../../core/voxel-grid.ts';
-import { exportLitematic } from '../../core/schematic/litematic.ts';
-import { exportSpongeSchem } from '../../core/schematic/sponge-schem.ts';
+import { MC_DATA_VERSIONS, type ResolvedPlacement, type SchematicMeta } from '../../core/types.ts';
+import type { SparseChunkGrid } from '../../core/sparse-grid.ts';
+import type { VoxelVolume } from '../../core/types.ts';
+import { VoxelGrid } from '../../core/voxel-grid.ts';
+import { exportLitematic, exportMultiRegionLitematic } from '../../core/schematic/litematic.ts';
+import { exportSpongeSchem, exportSparseSpongeSchem } from '../../core/schematic/sponge-schem.ts';
 import { exportVanillaStructure } from '../../core/schematic/vanilla-nbt.ts';
 
 export type ExportFormat = 'litematic' | 'schem' | 'nbt';
@@ -11,7 +13,11 @@ export type ExportFormat = 'litematic' | 'schem' | 'nbt';
 interface ExportModalProps {
   open: boolean;
   onClose: () => void;
-  grid: VoxelGrid | null;
+  grid: VoxelVolume | null;
+  assemblyData?: {
+    world: SparseChunkGrid;
+    placements: ResolvedPlacement[];
+  } | null;
   defaultName: string;
   defaultAuthor: string;
   defaultDescription: string;
@@ -21,6 +27,7 @@ export function ExportModal({
   open,
   onClose,
   grid,
+  assemblyData = null,
   defaultName,
   defaultAuthor,
   defaultDescription,
@@ -30,10 +37,14 @@ export function ExportModal({
   const [name, setName] = useState(defaultName);
   const [author, setAuthor] = useState(defaultAuthor);
   const [description, setDescription] = useState(defaultDescription);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   if (!open || !grid) return null;
 
+  const isAssembly = Boolean(assemblyData);
+
   const handleDownload = () => {
+    setExportError(null);
     const meta: SchematicMeta = {
       name: name.trim() || defaultName || 'mcbuild',
       author: author.trim() || 'MCBuild Architect',
@@ -42,12 +53,31 @@ export function ExportModal({
     };
 
     let bytes: Uint8Array;
-    if (format === 'litematic') {
-      bytes = exportLitematic(grid, meta);
-    } else if (format === 'schem') {
-      bytes = exportSpongeSchem(grid, meta);
-    } else {
-      bytes = exportVanillaStructure(grid, meta);
+    try {
+      if (isAssembly && assemblyData) {
+        if (format === 'litematic') {
+          bytes = exportMultiRegionLitematic(assemblyData.world, assemblyData.placements, meta);
+        } else if (format === 'schem') {
+          bytes = exportSparseSpongeSchem(assemblyData.world, meta);
+        } else {
+          throw new Error('Vanilla .nbt Structure Blocks cap at 48x48x48. Use .litematic or .schem for large assemblies.');
+        }
+      } else {
+        const denseGrid = grid instanceof VoxelGrid ? grid : null;
+        if (!denseGrid) {
+          throw new Error('Selected volume must be a single VoxelGrid or Mega Assembly.');
+        }
+        if (format === 'litematic') {
+          bytes = exportLitematic(denseGrid, meta);
+        } else if (format === 'schem') {
+          bytes = exportSpongeSchem(denseGrid, meta);
+        } else {
+          bytes = exportVanillaStructure(denseGrid, meta);
+        }
+      }
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : String(err));
+      return;
     }
 
     const safeSlug = meta.name
@@ -155,6 +185,11 @@ export function ExportModal({
           </div>
 
           <div className="rounded-md border border-slate-800 bg-slate-950 px-3 py-2 text-[11px] text-slate-400">
+            {isAssembly && assemblyData && format === 'litematic' && (
+              <div className="mb-1 text-emerald-300 font-medium">
+                Multi-Region Litematica ({assemblyData.placements.length} named wing regions, zero empty courtyard bloat)
+              </div>
+            )}
             Drop downloaded <code className="text-emerald-300">.{format}</code> into{' '}
             <code className="text-slate-300">
               {format === 'litematic'
@@ -164,6 +199,11 @@ export function ExportModal({
                   : 'saves/<world>/generated/minecraft/structures/'}
             </code>
           </div>
+          {exportError && (
+            <div className="rounded-md border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-300">
+              {exportError}
+            </div>
+          )}
         </div>
 
         <div className="flex items-center justify-end gap-2 border-t border-slate-800 px-5 py-3">

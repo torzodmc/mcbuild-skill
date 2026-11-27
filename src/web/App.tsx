@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { BuildStats, LintIssue, ResolvedZone, Vec3 } from '../core/types.ts';
+import type { BuildStats, LintIssue, ResolvedZone, Vec3, VoxelVolume } from '../core/types.ts';
 import type { BlockRegistry } from '../core/registry/block-registry.ts';
 import { parseBuildBlueprint, type BuildBlueprint } from '../core/schema.ts';
 import { compileBlueprint, type CompiledBuild } from '../core/compiler/compile.ts';
+import { parseAssemblyBlueprint } from '../core/assembly/assembly-schema.ts';
+import { compileAssemblyAsync, type CompiledAssembly } from '../core/assembly/assembly-compiler.ts';
 import { lintPhysics } from '../core/linter/physics-linter.ts';
 import { lintRedstone } from '../core/linter/redstone-linter.ts';
 import { lintSpatialIssues } from '../core/linter/spatial-linter.ts';
@@ -101,6 +103,8 @@ export function App() {
   const [compileError, setCompileError] = useState<string | null>(null);
 
   const [compiled, setCompiled] = useState<CompiledBuild | null>(null);
+  const [compiledAssembly, setCompiledAssembly] = useState<CompiledAssembly | null>(null);
+  const [activeWingId, setActiveWingId] = useState<string | null>(null);
   const [importedGrid, setImportedGrid] = useState<{
     grid: VoxelGrid;
     name: string;
@@ -128,9 +132,10 @@ export function App() {
   const [highlightPos, setHighlightPos] = useState<Vec3 | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const [draggingFile, setDraggingFile] = useState(false);
-  const [, setCtrl] = useState<ViewportController | null>(null);
+  const [ctrl, setCtrl] = useState<ViewportController | null>(null);
 
-  const activeGrid =
+  const activeGrid: VoxelVolume | null =
+    compiledAssembly?.world ??
     importedGrid?.grid ??
     (compiled
       ? activePassIndex >= 0 && activePassIndex < compiled.passSnapshots.length
@@ -138,18 +143,79 @@ export function App() {
         : compiled.grid
       : null);
 
-  const activeMeta = importedGrid
-    ? {
-        name: importedGrid.name,
-        author: importedGrid.author,
-        description: importedGrid.description,
-      }
-    : compiled
-      ? compiled.blueprint.meta
-      : { name: 'Loading...', author: 'MCBuild Architect', description: '' };
+  const activeMeta = compiledAssembly
+    ? compiledAssembly.assembly.meta
+    : importedGrid
+      ? {
+          name: importedGrid.name,
+          author: importedGrid.author,
+          description: importedGrid.description,
+        }
+      : compiled
+        ? compiled.blueprint.meta
+        : { name: 'Loading...', author: 'MCBuild Architect', description: '' };
 
-  const activeStats = importedGrid?.stats ?? compiled?.stats ?? null;
-  const activeIssues = importedGrid?.issues ?? compiled?.issues ?? [];
+  const activeStats: BuildStats | null = compiledAssembly
+    ? {
+        size: compiledAssembly.stats.size,
+        volume: compiledAssembly.stats.volume,
+        nonAirBlocks: compiledAssembly.stats.nonAirBlocks,
+        uniqueStates: compiledAssembly.stats.uniqueStates,
+        tileEntitiesCount: compiledAssembly.stats.tileEntitiesCount,
+        errorCount: compiledAssembly.stats.errorCount,
+        warningCount: compiledAssembly.stats.warningCount,
+        materials: compiledAssembly.stats.materials,
+      }
+    : importedGrid?.stats ?? compiled?.stats ?? null;
+  const activeIssues = compiledAssembly?.issues ?? importedGrid?.issues ?? compiled?.issues ?? [];
+
+  const selectedWingPlacement =
+    compiledAssembly && activeWingId
+      ? compiledAssembly.placements.find((p) => p.id === activeWingId) ?? null
+      : null;
+
+  const compileAssemblyJsonText = useCallback(
+    async (
+      text: string,
+      resBundle: DeepslateResourcesBundle | null = bundle,
+      preserveCamera = false
+    ) => {
+      if (!resBundle) return;
+      try {
+        const parsedRaw = JSON.parse(text);
+        const assembly = parseAssemblyBlueprint(parsedRaw);
+        const res = await compileAssemblyAsync(assembly, resBundle.registry, async (relPath) => {
+          const modResp = await fetch(
+            `/__mcbuild_assembly_module?path=${encodeURIComponent(relPath)}`,
+            { cache: 'no-store' }
+          );
+          if (!modResp.ok) {
+            throw new Error(`Failed to fetch assembly module "${relPath}" (HTTP ${modResp.status})`);
+          }
+          return modResp.json();
+        });
+        const maxGridY = Math.max(0, res.world.size[1] - 1);
+        setImportedGrid(null);
+        setCompiled(null);
+        setCompiledAssembly(res);
+        setCompileError(null);
+        if (!preserveCamera) {
+          setActiveWingId(null);
+          setActivePassIndex(-1);
+          setSingleLayerMode(false);
+          setYRange([0, maxGridY]);
+          setHighlightPos(null);
+          setSelectedHit(null);
+          setBuildSeq((s) => s + 1);
+        } else {
+          setYRange(([lo, hi]) => [Math.min(lo, maxGridY), Math.min(hi, maxGridY)]);
+        }
+      } catch (err) {
+        setCompileError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [bundle]
+  );
 
   const compileJsonText = useCallback(
     (
@@ -160,10 +226,16 @@ export function App() {
       if (!resBundle) return;
       try {
         const parsedRaw = JSON.parse(text);
+        if (parsedRaw && typeof parsedRaw === 'object' && 'modules' in parsedRaw && 'placements' in parsedRaw) {
+          void compileAssemblyJsonText(text, resBundle, preserveCamera);
+          return;
+        }
         const bp = parseBuildBlueprint(parsedRaw);
         const res = compileBlueprint(bp, resBundle.registry, runLinters);
         const maxGridY = Math.max(0, res.grid.size[1] - 1);
         setImportedGrid(null);
+        setCompiledAssembly(null);
+        setActiveWingId(null);
         setCompiled(res);
         setCompileError(null);
         if (!preserveCamera) {
@@ -234,6 +306,8 @@ export function App() {
         materials,
       };
       setCompiled(null);
+      setCompiledAssembly(null);
+      setActiveWingId(null);
       setCompileError(null);
       setSelectedSampleId('custom');
       setImportedGrid({
@@ -267,7 +341,7 @@ export function App() {
         let autoloadMeta: {
           hasFile: boolean;
           filename: string | null;
-          kind: 'json' | 'litematic' | 'schem' | 'nbt' | null;
+          kind: 'json' | 'assembly' | 'litematic' | 'schem' | 'nbt' | null;
         } | null = null;
         try {
           const metaResp = await fetch('/__mcbuild_autoload_meta', { cache: 'no-store' });
@@ -275,17 +349,22 @@ export function App() {
             const meta = (await metaResp.json()) as {
               hasFile: boolean;
               filename: string | null;
-              kind: 'json' | 'litematic' | 'schem' | 'nbt' | null;
+              kind: 'json' | 'assembly' | 'litematic' | 'schem' | 'nbt' | null;
             };
             autoloadMeta = meta;
             if (meta.hasFile && meta.filename && meta.kind) {
               const fileResp = await fetch('/__mcbuild_autoload_file', { cache: 'no-store' });
               if (fileResp.ok && !cancelled) {
-                if (meta.kind === 'json') {
+                if (meta.kind === 'assembly') {
                   const text = await fileResp.text();
                   setSelectedSampleId('custom');
                   setJsonSource(text);
-                  compileJsonText(text, resBundle);
+                  await compileAssemblyJsonText(text, resBundle);
+                } else if (meta.kind === 'json') {
+                  const text = await fileResp.text();
+                  setSelectedSampleId('custom');
+                  setJsonSource(text);
+                  await compileJsonText(text, resBundle);
                 } else {
                   const buf = new Uint8Array(await fileResp.arrayBuffer());
                   loadBinarySchematicBuffer(buf, meta.filename, meta.kind, resBundle);
@@ -316,10 +395,14 @@ export function App() {
             try {
               const fileResp = await fetch('/__mcbuild_autoload_file', { cache: 'no-store' });
               if (!fileResp.ok || cancelled) return;
-              if (kind === 'json') {
+              if (kind === 'assembly') {
                 const text = await fileResp.text();
                 setJsonSource(text);
-                compileJsonText(text, resBundle, true);
+                await compileAssemblyJsonText(text, resBundle, true);
+              } else if (kind === 'json') {
+                const text = await fileResp.text();
+                setJsonSource(text);
+                await compileJsonText(text, resBundle, true);
               } else {
                 const buf = new Uint8Array(await fileResp.arrayBuffer());
                 loadBinarySchematicBuffer(buf, filename, kind, resBundle, true);
@@ -431,6 +514,7 @@ export function App() {
             resources={bundle?.resources ?? null}
             grid={activeGrid}
             yRange={yRange}
+            visibleBox={selectedWingPlacement ? { from: selectedWingPlacement.from, to: selectedWingPlacement.to } : null}
             showGrid={showGrid}
             cameraMode={cameraMode}
             highlightPos={highlightPos}
@@ -445,6 +529,58 @@ export function App() {
             presetRequest={presetRequest}
             buildSeq={buildSeq}
           />
+
+          {compiledAssembly && (
+            <div className="absolute top-12 left-3 z-20 flex max-w-[75%] flex-wrap items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900/90 px-2.5 py-1.5 text-[11px] backdrop-blur-md">
+              <span className="font-semibold text-emerald-300">
+                Wings ({compiledAssembly.placements.length}):
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveWingId(null);
+                  ctrl?.snapCamera('iso');
+                }}
+                className={`rounded px-2 py-0.5 font-medium transition ${
+                  activeWingId === null
+                    ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-500/40'
+                    : 'text-slate-300 hover:bg-slate-800'
+                }`}
+              >
+                All Site
+              </button>
+              {compiledAssembly.placements.slice(0, 12).map((pl) => (
+                <button
+                  key={pl.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveWingId(pl.id);
+                    ctrl?.focusBox(pl.from, pl.to, cameraMode === 'walk');
+                  }}
+                  className={`rounded px-2 py-0.5 font-mono transition ${
+                    activeWingId === pl.id
+                      ? 'bg-sky-500/25 text-sky-200 border border-sky-500/40'
+                      : 'text-slate-300 hover:bg-slate-800'
+                  }`}
+                  title={`${pl.module} (${pl.size.join('x')})`}
+                >
+                  {pl.id}
+                </button>
+              ))}
+              {selectedWingPlacement && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCameraMode('walk');
+                    ctrl?.focusBox(selectedWingPlacement.from, selectedWingPlacement.to, true);
+                  }}
+                  className="ml-1 rounded bg-emerald-500 px-2 py-0.5 font-semibold text-slate-950 hover:bg-emerald-400"
+                >
+                  Walk Here
+                </button>
+              )}
+            </div>
+          )}
 
           {activeGrid && (
             <LayerAndPassControls
@@ -498,6 +634,11 @@ export function App() {
         open={exportOpen}
         onClose={() => setExportOpen(false)}
         grid={activeGrid}
+        assemblyData={
+          compiledAssembly
+            ? { world: compiledAssembly.world, placements: compiledAssembly.placements }
+            : null
+        }
         defaultName={activeMeta.name}
         defaultAuthor={activeMeta.author}
         defaultDescription={activeMeta.description}

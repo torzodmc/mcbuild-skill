@@ -4,6 +4,7 @@ import type {
   RawBlocksJson,
   ResolvedZone,
   Vec3,
+  VoxelVolume,
 } from '../types.ts';
 import type { BuildBlueprint, BuildOp, ResolvedOp } from '../schema.ts';
 import { evalIntExpr, evalNumExpr, resolveVec3Expr } from '../expr.ts';
@@ -75,7 +76,7 @@ function ri(v: number | string, ctx: CompileContext): number {
 }
 
 function executeSingleOp(
-  grid: VoxelGrid,
+  grid: VoxelVolume,
   op: BuildOp,
   ctx: CompileContext,
   seed: number
@@ -351,7 +352,7 @@ function executeSingleOp(
 }
 
 export function executeOpList(
-  grid: VoxelGrid,
+  grid: VoxelVolume,
   ops: BuildOp[],
   ctx: CompileContext,
   baseSeed: number
@@ -373,8 +374,10 @@ export type ExternalLinterFn = (
 export function compileBlueprint(
   blueprint: BuildBlueprint,
   registryOrJson: BlockRegistry | RawBlocksJson,
-  extraLinter?: ExternalLinterFn
+  extraLinter?: ExternalLinterFn,
+  options?: { includePassSnapshots?: boolean }
 ): CompiledBuild {
+  const includeSnapshots = options?.includePassSnapshots !== false;
   const registry =
     registryOrJson instanceof BlockRegistry
       ? registryOrJson
@@ -416,13 +419,15 @@ export function compileBlueprint(
     const passSeed = ((pIdx + 1) * 0x9e3779b9) >>> 0;
     executeOpList(grid, pass.ops, ctx, passSeed);
 
-    const snap = grid.clone();
-    resolveAutoStates(snap, ctx.explicitLocks, registry);
-    passSnapshots.push({
-      id: pass.id,
-      description: pass.description,
-      grid: snap,
-    });
+    if (includeSnapshots) {
+      const snap = grid.clone();
+      resolveAutoStates(snap, ctx.explicitLocks, registry);
+      passSnapshots.push({
+        id: pass.id,
+        description: pass.description,
+        grid: snap,
+      });
+    }
   }
 
   resolveAutoStates(grid, ctx.explicitLocks, registry);

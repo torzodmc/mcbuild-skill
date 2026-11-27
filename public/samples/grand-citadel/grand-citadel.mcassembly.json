@@ -1,0 +1,172 @@
+{
+  "version": "1.0",
+  "meta": {
+    "name": "Grand Citadel",
+    "author": "MCBuild Architect",
+    "description": "320x320 fortified medieval citadel with water-filled outer moat, south bridge causeway, cobbled courtyard fountain plaza, curtain walls, four drum bastions, twin-tower gatehouse, and three-story royal keep.",
+    "style": "medieval_citadel",
+    "mode": "aesthetic",
+    "size": [320, 84, 320],
+    "front": "south",
+    "mcDataVersion": 4189
+  },
+  "vars": {
+    "groundY": 8
+  },
+  "palettes": {
+    "$plinth_stone": [
+      { "block": "cobbled_deepslate", "weight": 55 },
+      { "block": "deepslate_bricks", "weight": 30 },
+      { "block": "mossy_cobblestone", "weight": 15 }
+    ],
+    "$wall_stone": [
+      { "block": "stone_bricks", "weight": 68 },
+      { "block": "mossy_stone_bricks", "weight": 18 },
+      { "block": "cracked_stone_bricks", "weight": 14 }
+    ]
+  },
+  "sitePasses": [
+    {
+      "id": "1_outer_moat_and_bailey_island",
+      "description": "Outer turf berm, stone-lined water moat ring, and raised bailey courtyard platform",
+      "ops": [
+        { "op": "box", "from": [26, 6, 26], "to": [293, 7, 293], "block": "grass_block" },
+        { "op": "box", "from": [34, 4, 34], "to": [285, 7, 285], "block": "air" },
+        { "op": "plane", "from": [34, 4, 34], "to": [285, 4, 285], "block": "cobbled_deepslate" },
+        { "op": "box", "from": [35, 5, 35], "to": [284, 6, 284], "block": "water" },
+        { "op": "box", "from": [34, 4, 34], "to": [285, 7, 285], "block": "stone_bricks", "mode": "walls" },
+        { "op": "box", "from": [48, 4, 48], "to": [271, 7, 271], "block": "stone_bricks", "mode": "walls" },
+        { "op": "plane", "from": [49, 6, 49], "to": [270, 6, 270], "block": "dirt" },
+        { "op": "plane", "from": [49, 7, 49], "to": [270, 7, 270], "block": "grass_block" }
+      ]
+    },
+    {
+      "id": "2_bridge_roads_and_fountain",
+      "description": "Arched south moat bridge, cobbled processional road, central courtyard fountain, and lanterns",
+      "ops": [
+        { "op": "box", "from": [155, 7, 258], "to": [164, 7, 296], "block": "stone_bricks" },
+        { "op": "plane", "from": [156, 7, 258], "to": [163, 7, 304], "block": "cobblestone" },
+        { "op": "box", "from": [155, 8, 258], "to": [155, 8, 286], "block": "stone_brick_wall" },
+        { "op": "box", "from": [164, 8, 258], "to": [164, 8, 286], "block": "stone_brick_wall" },
+        { "op": "set", "pos": [155, 9, 260], "block": "lantern[hanging=false]" },
+        { "op": "set", "pos": [164, 9, 260], "block": "lantern[hanging=false]" },
+        { "op": "set", "pos": [155, 9, 272], "block": "lantern[hanging=false]" },
+        { "op": "set", "pos": [164, 9, 272], "block": "lantern[hanging=false]" },
+        { "op": "set", "pos": [155, 9, 285], "block": "lantern[hanging=false]" },
+        { "op": "set", "pos": [164, 9, 285], "block": "lantern[hanging=false]" },
+        { "op": "plane", "from": [155, 7, 180], "to": [164, 7, 233], "block": "cobblestone" },
+        { "op": "plane", "from": [92, 7, 200], "to": [227, 7, 205], "block": "cobblestone" },
+        { "op": "cylinder", "center": [159, 7, 204], "radius": 8, "height": 1, "hollow": false, "block": "polished_andesite" },
+        { "op": "cylinder", "center": [159, 8, 204], "radius": 6, "height": 1, "hollow": true, "thickness": 1.2, "block": "stone_bricks" },
+        { "op": "cylinder", "center": [159, 8, 204], "radius": 4, "height": 1, "hollow": false, "block": "water" },
+        { "op": "box", "from": [159, 8, 204], "to": [159, 10, 204], "block": "sea_lantern" },
+        { "op": "set", "pos": [159, 11, 204], "block": "water" }
+      ]
+    },
+    {
+      "id": "3_bailey_courtyard_trees",
+      "description": "Four symmetric courtyard cypress trees flanking the approach plaza",
+      "ops": [
+        { "op": "box", "from": [112, 8, 194], "to": [112, 13, 194], "block": "spruce_log" },
+        { "op": "dome", "center": [112, 14, 194], "radius": [3, 3, 3], "hemisphere": "full", "block": "spruce_leaves[persistent=true]", "mask": "only_air" },
+        { "op": "box", "from": [206, 8, 194], "to": [206, 13, 194], "block": "spruce_log" },
+        { "op": "dome", "center": [206, 14, 194], "radius": [3, 3, 3], "hemisphere": "full", "block": "spruce_leaves[persistent=true]", "mask": "only_air" },
+        { "op": "box", "from": [112, 8, 214], "to": [112, 13, 214], "block": "spruce_log" },
+        { "op": "dome", "center": [112, 14, 214], "radius": [3, 3, 3], "hemisphere": "full", "block": "spruce_leaves[persistent=true]", "mask": "only_air" },
+        { "op": "box", "from": [206, 8, 214], "to": [206, 13, 214], "block": "spruce_log" },
+        { "op": "dome", "center": [206, 14, 214], "radius": [3, 3, 3], "hemisphere": "full", "block": "spruce_leaves[persistent=true]", "mask": "only_air" }
+      ]
+    }
+  ],
+  "modules": {
+    "curtain_wall": {
+      "file": "modules/curtain_wall_bay.mcbuild.json",
+      "sockets": [
+        { "id": "west", "pos": [0, 14, 5], "facing": "west", "width": 3, "height": 3, "kind": "wall_walk" },
+        { "id": "east", "pos": [24, 14, 5], "facing": "east", "width": 3, "height": 3, "kind": "wall_walk" }
+      ]
+    },
+    "corner_tower": {
+      "file": "modules/corner_tower.mcbuild.json",
+      "sockets": [
+        { "id": "east", "pos": [20, 14, 10], "facing": "east", "width": 3, "height": 3, "kind": "wall_walk" },
+        { "id": "south", "pos": [10, 14, 20], "facing": "south", "width": 3, "height": 3, "kind": "wall_walk" }
+      ]
+    },
+    "gatehouse": {
+      "file": "modules/gatehouse.mcbuild.json",
+      "sockets": [
+        { "id": "west", "pos": [0, 14, 12], "facing": "west", "width": 3, "height": 3, "kind": "wall_walk" },
+        { "id": "east", "pos": [49, 14, 12], "facing": "east", "width": 3, "height": 3, "kind": "wall_walk" }
+      ]
+    },
+    "royal_keep": {
+      "file": "modules/royal_keep.mcbuild.json",
+      "sockets": [
+        { "id": "front_gate", "pos": [31, 6, 55], "facing": "south", "width": 4, "height": 4, "kind": "doorway" }
+      ]
+    }
+  },
+  "placements": [
+    { "id": "tower_nw", "module": "corner_tower", "at": [64, 8, 64], "rotate": 0, "regionGroup": "Bastions" },
+    { "id": "tower_ne", "module": "corner_tower", "at": [235, 8, 64], "rotate": 90, "regionGroup": "Bastions" },
+    { "id": "tower_se", "module": "corner_tower", "at": [235, 8, 235], "rotate": 180, "regionGroup": "Bastions" },
+    { "id": "tower_sw", "module": "corner_tower", "at": [64, 8, 235], "rotate": 270, "regionGroup": "Bastions" },
+    {
+      "id": "curtain_north",
+      "module": "curtain_wall",
+      "at": [85, 8, 69],
+      "rotate": 0,
+      "regionGroup": "Curtain_North",
+      "repeat": { "count": [6, 1, 1], "step": [25, 0, 0] }
+    },
+    {
+      "id": "curtain_east",
+      "module": "curtain_wall",
+      "at": [240, 8, 85],
+      "rotate": 90,
+      "regionGroup": "Curtain_East",
+      "repeat": { "count": [1, 1, 6], "step": [0, 0, 25] }
+    },
+    {
+      "id": "curtain_west",
+      "module": "curtain_wall",
+      "at": [69, 8, 85],
+      "rotate": 270,
+      "regionGroup": "Curtain_West",
+      "repeat": { "count": [1, 1, 6], "step": [0, 0, 25] }
+    },
+    {
+      "id": "curtain_south_w",
+      "module": "curtain_wall",
+      "at": [85, 8, 240],
+      "rotate": 180,
+      "regionGroup": "Curtain_South",
+      "repeat": { "count": [2, 1, 1], "step": [25, 0, 0] }
+    },
+    {
+      "id": "curtain_south_e",
+      "module": "curtain_wall",
+      "at": [185, 8, 240],
+      "rotate": 180,
+      "regionGroup": "Curtain_South",
+      "repeat": { "count": [2, 1, 1], "step": [25, 0, 0] }
+    },
+    { "id": "gatehouse", "module": "gatehouse", "at": [135, 8, 233], "rotate": 0, "regionGroup": "Gatehouse" },
+    { "id": "royal_keep", "module": "royal_keep", "at": [128, 8, 118], "rotate": 0, "regionGroup": "Royal_Keep" }
+  ],
+  "connections": [
+    { "from": "tower_nw.east", "to": "curtain_north_0.west", "maxGap": 1 },
+    { "from": "curtain_north_0.east", "to": "curtain_north_1.west", "maxGap": 1 },
+    { "from": "curtain_north_4.east", "to": "curtain_north_5.west", "maxGap": 1 },
+    { "from": "curtain_north_5.east", "to": "tower_ne.south", "maxGap": 1 },
+    { "from": "tower_ne.east", "to": "curtain_east_0.west", "maxGap": 1 },
+    { "from": "curtain_east_5.east", "to": "tower_se.south", "maxGap": 1 },
+    { "from": "tower_se.east", "to": "curtain_south_e_1.west", "maxGap": 1 },
+    { "from": "curtain_south_e_0.east", "to": "gatehouse.east", "maxGap": 1 },
+    { "from": "gatehouse.west", "to": "curtain_south_w_1.west", "maxGap": 1 },
+    { "from": "curtain_south_w_0.east", "to": "tower_sw.south", "maxGap": 1 },
+    { "from": "tower_sw.east", "to": "curtain_west_5.west", "maxGap": 1 },
+    { "from": "curtain_west_0.east", "to": "tower_nw.south", "maxGap": 1 }
+  ]
+}

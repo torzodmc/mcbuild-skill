@@ -77,6 +77,84 @@ export interface ResolvedZone {
   kind: ZoneKind;
 }
 
+export interface VoxelVolume {
+  readonly size: Vec3;
+  readonly volume: number;
+  readonly palette: CanonicalBlockState[];
+  inBounds(x: number, y: number, z: number): boolean;
+  index(x: number, y: number, z: number): number;
+  getPaletteIndex(x: number, y: number, z: number): number;
+  get(x: number, y: number, z: number): CanonicalBlockState;
+  getName(x: number, y: number, z: number): string;
+  isAir(x: number, y: number, z: number): boolean;
+  set(x: number, y: number, z: number, state: CanonicalBlockState, mask?: BlockMask): boolean;
+  setTileEntity(pos: Vec3, data: Omit<TileEntityData, 'pos'>): void;
+  getTileEntity(x: number, y: number, z: number): TileEntityData | undefined;
+  getAllTileEntities(): TileEntityData[];
+  countNonAir(): number;
+  forEachNonAir(
+    cb: (x: number, y: number, z: number, state: CanonicalBlockState, idx: number) => void
+  ): void;
+  computeBillOfMaterials(): MaterialEntry[];
+}
+
+export type SocketKind = 'doorway' | 'hallway' | 'wall_walk' | 'bridge';
+
+export interface AssemblySocketDef {
+  id: string;
+  pos: Vec3;
+  facing: HorizontalDir;
+  width: number;
+  height: number;
+  kind: SocketKind;
+}
+
+export interface ResolvedSocket extends AssemblySocketDef {
+  worldPos: Vec3;
+  worldFacing: HorizontalDir;
+}
+
+export interface ResolvedPlacement {
+  id: string;
+  module: string;
+  regionGroup: string;
+  at: Vec3;
+  size: Vec3;
+  from: Vec3;
+  to: Vec3;
+  rotate: Rotation;
+  mirror: MirrorAxis;
+  overlapAllowed: boolean;
+  sockets: ResolvedSocket[];
+}
+
+export interface AssemblyModuleReport {
+  module: string;
+  file: string;
+  size: Vec3;
+  nonAirBlocks: number;
+  instanceCount: number;
+  errorCount: number;
+  warningCount: number;
+  reachableTiles: number;
+  skyLeakCount: number;
+  darkClustersCount: number;
+}
+
+export interface AssemblyStats {
+  size: Vec3;
+  volume: number;
+  activeChunks: number;
+  nonAirBlocks: number;
+  uniqueStates: number;
+  moduleCount: number;
+  placementCount: number;
+  tileEntitiesCount: number;
+  errorCount: number;
+  warningCount: number;
+  materials: MaterialEntry[];
+}
+
 export interface SpatialZoneStats {
   name: string;
   kind: ZoneKind;

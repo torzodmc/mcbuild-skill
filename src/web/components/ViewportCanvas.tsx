@@ -1,8 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { Resources } from 'deepslate';
-import type { Vec3 } from '../../core/types.ts';
+import type { Vec3, VoxelVolume } from '../../core/types.ts';
 import { formatBlockState } from '../../core/registry/block-registry.ts';
-import type { VoxelGrid } from '../../core/voxel-grid.ts';
 import {
   type CameraMode,
   type CameraPreset,
@@ -12,8 +11,9 @@ import {
 
 interface ViewportCanvasProps {
   resources: Resources | null;
-  grid: VoxelGrid | null;
+  grid: VoxelVolume | null;
   yRange: [number, number];
+  visibleBox?: { from: Vec3; to: Vec3 } | null;
   showGrid: boolean;
   cameraMode: CameraMode;
   highlightPos: Vec3 | null;
@@ -30,6 +30,7 @@ export function ViewportCanvas({
   resources,
   grid,
   yRange,
+  visibleBox = null,
   showGrid,
   cameraMode,
   highlightPos,
@@ -71,6 +72,10 @@ export function ViewportCanvas({
   useEffect(() => {
     ctrlRef.current?.setYRange(yRange[0], yRange[1]);
   }, [yRange[0], yRange[1]]);
+
+  useEffect(() => {
+    ctrlRef.current?.setVisibleBox(visibleBox ?? null);
+  }, [visibleBox]);
 
   useEffect(() => {
     ctrlRef.current?.setShowGrid(showGrid);

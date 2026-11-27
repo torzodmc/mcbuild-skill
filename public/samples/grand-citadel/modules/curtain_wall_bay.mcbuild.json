@@ -1,0 +1,108 @@
+{
+  "version": "1.1",
+  "meta": {
+    "name": "Curtain Wall Bay",
+    "author": "MCBuild Architect",
+    "description": "Fortified stone-brick curtain wall segment with battered plinth buttresses, furnished ground cloister arcade, bright lanterns, and crenelated battlement wall-walk.",
+    "style": "medieval_citadel",
+    "mode": "aesthetic",
+    "size": [25, 22, 11],
+    "front": "north",
+    "mcDataVersion": 4189
+  },
+  "zones": {
+    "cloister_gallery": { "kind": "room", "from": [1, 2, 4], "to": [23, 12, 7] }
+  },
+  "palettes": {
+    "$plinth_stone": [
+      { "block": "cobbled_deepslate", "weight": 55 },
+      { "block": "deepslate_bricks", "weight": 30 },
+      { "block": "mossy_cobblestone", "weight": 15 }
+    ],
+    "$wall_stone": [
+      { "block": "stone_bricks", "weight": 68 },
+      { "block": "mossy_stone_bricks", "weight": 18 },
+      { "block": "cracked_stone_bricks", "weight": 14 }
+    ],
+    "$walk_deck": "spruce_planks"
+  },
+  "passes": [
+    {
+      "id": "1_plinth_and_buttresses",
+      "description": "Heavy deepslate foundation plinth and battered outer buttress spurs",
+      "ops": [
+        { "op": "box", "from": [0, 0, 1], "to": [24, 1, 9], "block": "$plinth_stone" },
+        { "op": "plane", "from": [0, 1, 4], "to": [24, 1, 10], "block": "cobblestone" },
+        { "op": "box", "from": [0, 0, 0], "to": [2, 3, 1], "block": "$plinth_stone" },
+        { "op": "box", "from": [11, 0, 0], "to": [13, 3, 1], "block": "$plinth_stone" },
+        { "op": "box", "from": [22, 0, 0], "to": [24, 3, 1], "block": "$plinth_stone" },
+        { "op": "box", "from": [0, 4, 1], "to": [2, 12, 1], "block": "$wall_stone" },
+        { "op": "box", "from": [11, 4, 1], "to": [13, 12, 1], "block": "$wall_stone" },
+        { "op": "box", "from": [22, 4, 1], "to": [24, 12, 1], "block": "$wall_stone" }
+      ]
+    },
+    {
+      "id": "2_curtain_shell_and_cloister",
+      "description": "Outer defensive curtain, vaulted ground cloister arcade, beams, supply barrels, and deck",
+      "ops": [
+        { "op": "box", "from": [0, 2, 2], "to": [24, 12, 3], "block": "$wall_stone" },
+        { "op": "box", "from": [0, 2, 8], "to": [24, 12, 8], "block": "$wall_stone" },
+        { "op": "box", "from": [3, 2, 8], "to": [10, 7, 8], "block": "air" },
+        { "op": "box", "from": [14, 2, 8], "to": [21, 7, 8], "block": "air" },
+        { "op": "set", "pos": [3, 7, 8], "block": "stone_brick_stairs[facing=west,half=top]" },
+        { "op": "set", "pos": [10, 7, 8], "block": "stone_brick_stairs[facing=east,half=top]" },
+        { "op": "set", "pos": [14, 7, 8], "block": "stone_brick_stairs[facing=west,half=top]" },
+        { "op": "set", "pos": [21, 7, 8], "block": "stone_brick_stairs[facing=east,half=top]" },
+        { "op": "plane", "from": [0, 1, 4], "to": [24, 1, 7], "block": "stone_bricks" },
+        { "op": "plane", "from": [0, 13, 2], "to": [24, 13, 8], "block": "$wall_stone" },
+        { "op": "plane", "from": [0, 13, 4], "to": [24, 13, 6], "block": "$walk_deck" },
+        { "op": "box", "from": [6, 5, 2], "to": [6, 7, 3], "block": "air" },
+        { "op": "box", "from": [18, 5, 2], "to": [18, 7, 3], "block": "air" },
+        { "op": "box", "from": [6, 9, 2], "to": [6, 11, 3], "block": "air" },
+        { "op": "box", "from": [18, 9, 2], "to": [18, 11, 3], "block": "air" },
+        { "op": "box", "from": [1, 12, 4], "to": [1, 12, 7], "block": "stripped_spruce_log[axis=z]" },
+        { "op": "box", "from": [5, 12, 4], "to": [5, 12, 7], "block": "stripped_spruce_log[axis=z]" },
+        { "op": "box", "from": [9, 12, 4], "to": [9, 12, 7], "block": "stripped_spruce_log[axis=z]" },
+        { "op": "box", "from": [12, 12, 4], "to": [12, 12, 7], "block": "stripped_spruce_log[axis=z]" },
+        { "op": "box", "from": [15, 12, 4], "to": [15, 12, 7], "block": "stripped_spruce_log[axis=z]" },
+        { "op": "box", "from": [19, 12, 4], "to": [19, 12, 7], "block": "stripped_spruce_log[axis=z]" },
+        { "op": "box", "from": [23, 12, 4], "to": [23, 12, 7], "block": "stripped_spruce_log[axis=z]" },
+        { "op": "box", "from": [1, 2, 4], "to": [3, 3, 4], "block": "barrel[facing=south]" },
+        { "op": "box", "from": [21, 2, 4], "to": [23, 3, 4], "block": "barrel[facing=south]" },
+        { "op": "box", "from": [4, 2, 4], "to": [5, 4, 4], "block": "bookshelf" },
+        { "op": "box", "from": [19, 2, 4], "to": [20, 4, 4], "block": "bookshelf" },
+        { "op": "box", "from": [6, 2, 4], "to": [10, 2, 4], "block": "oak_stairs[facing=north]" },
+        { "op": "box", "from": [14, 2, 4], "to": [18, 2, 4], "block": "oak_stairs[facing=north]" },
+        { "op": "plane", "from": [3, 2, 6], "to": [21, 2, 6], "block": "red_carpet" },
+        { "op": "double_chest", "leftPos": [11, 2, 4], "facing": "south" },
+        { "op": "set", "pos": [13, 2, 4], "block": "crafting_table" },
+        { "op": "set", "pos": [4, 12, 5], "block": "lantern[hanging=true]" },
+        { "op": "set", "pos": [12, 11, 5], "block": "lantern[hanging=true]" },
+        { "op": "set", "pos": [20, 12, 5], "block": "lantern[hanging=true]" }
+      ]
+    },
+    {
+      "id": "3_battlements_and_machicolations",
+      "description": "Crenelated outer merlons, inner parapet rail, corbels, and wall-walk lanterns",
+      "ops": [
+        { "op": "box", "from": [0, 13, 1], "to": [24, 13, 1], "block": "deepslate_brick_stairs[facing=north,half=top]" },
+        { "op": "box", "from": [0, 14, 2], "to": [24, 15, 2], "block": "$wall_stone" },
+        { "op": "box", "from": [0, 16, 2], "to": [2, 17, 2], "block": "$wall_stone" },
+        { "op": "box", "from": [5, 16, 2], "to": [7, 17, 2], "block": "$wall_stone" },
+        { "op": "box", "from": [10, 16, 2], "to": [14, 17, 2], "block": "$wall_stone" },
+        { "op": "box", "from": [17, 16, 2], "to": [19, 17, 2], "block": "$wall_stone" },
+        { "op": "box", "from": [22, 16, 2], "to": [24, 17, 2], "block": "$wall_stone" },
+        { "op": "box", "from": [0, 18, 2], "to": [2, 18, 2], "block": "stone_brick_slab[type=bottom]" },
+        { "op": "box", "from": [5, 18, 2], "to": [7, 18, 2], "block": "stone_brick_slab[type=bottom]" },
+        { "op": "box", "from": [10, 18, 2], "to": [14, 18, 2], "block": "stone_brick_slab[type=bottom]" },
+        { "op": "box", "from": [17, 18, 2], "to": [19, 18, 2], "block": "stone_brick_slab[type=bottom]" },
+        { "op": "box", "from": [22, 18, 2], "to": [24, 18, 2], "block": "stone_brick_slab[type=bottom]" },
+        { "op": "box", "from": [0, 14, 7], "to": [24, 14, 7], "block": "stone_brick_wall" },
+        { "op": "box", "from": [0, 14, 4], "to": [24, 17, 6], "block": "air" },
+        { "op": "set", "pos": [1, 15, 7], "block": "lantern[hanging=false]" },
+        { "op": "set", "pos": [12, 15, 7], "block": "lantern[hanging=false]" },
+        { "op": "set", "pos": [23, 15, 7], "block": "lantern[hanging=false]" }
+      ]
+    }
+  ]
+}

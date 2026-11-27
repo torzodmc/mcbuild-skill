@@ -205,9 +205,7 @@ export function lintRedstone(grid: VoxelGrid, _registry: BlockRegistry): LintIss
   const isPowerSource = (name: string) =>
     POWER_SOURCES.has(name) || name.endsWith('_button') || name.endsWith('_pressure_plate');
 
-  const [sx, sy, sz] = grid.size;
-  const wireDist = new Int16Array(sx * sy * sz);
-  wireDist.fill(-1);
+  const wireDist = new Map<number, number>();
   const wireQueue: Vec3[] = [];
   const wireNodes: Vec3[] = [];
 
@@ -250,52 +248,55 @@ export function lintRedstone(grid: VoxelGrid, _registry: BlockRegistry): LintIss
       }
     }
     if (touchesSource) {
-      wireDist[grid.index(x, y, z)] = 1;
+      wireDist.set(grid.index(x, y, z), 1);
       wireQueue.push([x, y, z]);
     }
   });
 
-  // BFS along connected redstone wire paths (same y or 1-step climb/drop)
-  let wqHead = 0;
-  while (wqHead < wireQueue.length) {
-    const [x, y, z] = wireQueue[wqHead++];
-    const d = wireDist[grid.index(x, y, z)];
-    for (const dir of HORIZONTAL_DIRS) {
-      const [ox, , oz] = dirOffset(dir);
-      for (const dy of [-1, 0, 1]) {
-        const nx = x + ox;
-        const ny = y + dy;
-        const nz = z + oz;
-        if (!grid.inBounds(nx, ny, nz)) continue;
-        if (grid.getName(nx, ny, nz) !== 'minecraft:redstone_wire') continue;
-        // Same level always connects; +1/-1 connects if upper-corner space above lower wire isn't full solid blocking cut
-        const lowerY = Math.min(y, ny);
-        const lowX = dy === 1 ? x : nx;
-        const lowZ = dy === 1 ? z : nz;
-        if (dy !== 0 && isFullSolidCube(grid.get(lowX, lowerY + 1, lowZ))) continue;
+  if (wireNodes.length > 0) {
+    // BFS along connected redstone wire paths (same y or 1-step climb/drop)
+    let wqHead = 0;
+    while (wqHead < wireQueue.length) {
+      const [x, y, z] = wireQueue[wqHead++];
+      const d = wireDist.get(grid.index(x, y, z)) ?? 0;
+      for (const dir of HORIZONTAL_DIRS) {
+        const [ox, , oz] = dirOffset(dir);
+        for (const dy of [-1, 0, 1]) {
+          const nx = x + ox;
+          const ny = y + dy;
+          const nz = z + oz;
+          if (!grid.inBounds(nx, ny, nz)) continue;
+          if (grid.getName(nx, ny, nz) !== 'minecraft:redstone_wire') continue;
+          // Same level always connects; +1/-1 connects if upper-corner space above lower wire isn't full solid blocking cut
+          const lowerY = Math.min(y, ny);
+          const lowX = dy === 1 ? x : nx;
+          const lowZ = dy === 1 ? z : nz;
+          if (dy !== 0 && isFullSolidCube(grid.get(lowX, lowerY + 1, lowZ))) continue;
 
-        const nIdx = grid.index(nx, ny, nz);
-        if (wireDist[nIdx] === -1 || d + 1 < wireDist[nIdx]) {
-          wireDist[nIdx] = d + 1;
-          wireQueue.push([nx, ny, nz]);
+          const nIdx = grid.index(nx, ny, nz);
+          const prevDist = wireDist.get(nIdx);
+          if (prevDist === undefined || d + 1 < prevDist) {
+            wireDist.set(nIdx, d + 1);
+            wireQueue.push([nx, ny, nz]);
+          }
         }
       }
     }
-  }
 
-  let overlengthWarned = false;
-  for (const [wx, wy, wz] of wireNodes) {
-    const dist = wireDist[grid.index(wx, wy, wz)];
-    if (dist > 15 && !overlengthWarned) {
-      overlengthWarned = true;
-      issues.push({
-        severity: 'warning',
-        code: 'REDSTONE_SIGNAL_OVERLENGTH',
-        pos: [wx, wy, wz],
-        block: 'minecraft:redstone_wire',
-        message: `Redstone dust at [${wx}, ${wy}, ${wz}] is ${dist} blocks from its nearest source/repeater (>15 max signal length).`,
-        suggestion: 'Insert a repeater along the wire before step 15 to boost signal back to 15.',
-      });
+    let overlengthWarned = false;
+    for (const [wx, wy, wz] of wireNodes) {
+      const dist = wireDist.get(grid.index(wx, wy, wz)) ?? -1;
+      if (dist > 15 && !overlengthWarned) {
+        overlengthWarned = true;
+        issues.push({
+          severity: 'warning',
+          code: 'REDSTONE_SIGNAL_OVERLENGTH',
+          pos: [wx, wy, wz],
+          block: 'minecraft:redstone_wire',
+          message: `Redstone dust at [${wx}, ${wy}, ${wz}] is ${dist} blocks from its nearest source/repeater (>15 max signal length).`,
+          suggestion: 'Insert a repeater along the wire before step 15 to boost signal back to 15.',
+        });
+      }
     }
   }
 

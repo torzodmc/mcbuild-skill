@@ -112,6 +112,16 @@ function mirrorHorizontalProperty(val: string, mirror: MirrorAxis): string {
   return val;
 }
 
+export function transformHorizontalDir(
+  dir: HorizontalDir,
+  rotate: Rotation,
+  mirror: MirrorAxis
+): HorizontalDir {
+  const mirrored = mirrorHorizontalProperty(dir, mirror) as HorizontalDir;
+  const stepsCW = (rotate / 90) % 4;
+  return rotateHorizontalDir(mirrored, stepsCW);
+}
+
 function rotateRailShape(shape: string, stepsCW: number): string {
   let cur = shape;
   const rot1 = (s: string): string => {

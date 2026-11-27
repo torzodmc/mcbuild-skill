@@ -1,0 +1,124 @@
+{
+  "version": "1.1",
+  "meta": {
+    "name": "Corner Bastion Tower",
+    "author": "MCBuild Architect",
+    "description": "Circular defensive corner drum tower with integrated east and south wall-walk necks, courtyard entry vestibule, multi-floor spiral stair, and steep conical deepslate spire.",
+    "style": "medieval_citadel",
+    "mode": "aesthetic",
+    "size": [21, 44, 21],
+    "front": "south",
+    "mcDataVersion": 4189
+  },
+  "zones": {
+    "ground_guardroom": { "kind": "room", "from": [6, 3, 6], "to": [14, 12, 14] },
+    "wall_walk_chamber": { "kind": "room", "from": [6, 14, 6], "to": [14, 24, 14] }
+  },
+  "palettes": {
+    "$plinth_stone": [
+      { "block": "cobbled_deepslate", "weight": 55 },
+      { "block": "deepslate_bricks", "weight": 30 },
+      { "block": "mossy_cobblestone", "weight": 15 }
+    ],
+    "$wall_stone": [
+      { "block": "stone_bricks", "weight": 68 },
+      { "block": "mossy_stone_bricks", "weight": 18 },
+      { "block": "cracked_stone_bricks", "weight": 14 }
+    ],
+    "$spire_roof": [
+      { "block": "deepslate_tiles", "weight": 55 },
+      { "block": "deepslate_bricks", "weight": 30 },
+      { "block": "polished_deepslate", "weight": 15 }
+    ]
+  },
+  "passes": [
+    {
+      "id": "1_bastion_drum_and_spurs",
+      "description": "Heavy cylinder base, main tower shaft, and orthogonal east/south wall-walk necks",
+      "ops": [
+        { "op": "cylinder", "center": [10, 0, 10], "radius": 8, "height": 3, "hollow": false, "block": "$plinth_stone" },
+        { "op": "cylinder", "center": [10, 3, 10], "radius": 7, "height": 22, "hollow": true, "thickness": 1.8, "block": "$wall_stone" },
+        { "op": "box", "from": [14, 0, 7], "to": [20, 13, 13], "block": "$wall_stone" },
+        { "op": "box", "from": [7, 0, 14], "to": [13, 13, 20], "block": "$wall_stone" },
+        { "op": "box", "from": [14, 0, 7], "to": [20, 1, 13], "block": "$plinth_stone" },
+        { "op": "box", "from": [7, 0, 14], "to": [13, 1, 20], "block": "$plinth_stone" },
+        { "op": "cylinder", "center": [10, 2, 10], "radius": 6, "height": 1, "hollow": false, "block": "stone_bricks" },
+        { "op": "cylinder", "center": [10, 13, 10], "radius": 6, "height": 1, "hollow": false, "block": "spruce_planks" },
+        { "op": "cylinder", "center": [10, 25, 10], "radius": 7, "height": 1, "hollow": false, "block": "stone_bricks" },
+        { "op": "plane", "from": [14, 13, 9], "to": [20, 13, 11], "block": "spruce_planks" },
+        { "op": "plane", "from": [9, 13, 14], "to": [11, 13, 20], "block": "spruce_planks" }
+      ]
+    },
+    {
+      "id": "2_entries_walkways_and_stairs",
+      "description": "Courtyard entry steps, open wall-walk seam corridors, arrow slits, and spiral staircase",
+      "ops": [
+        { "op": "box", "from": [14, 2, 15], "to": [16, 5, 18], "block": "air" },
+        { "op": "box", "from": [14, 3, 12], "to": [16, 5, 13], "block": "air" },
+        { "op": "box", "from": [12, 3, 11], "to": [14, 5, 13], "block": "air" },
+        { "op": "box", "from": [15, 3, 14], "to": [15, 5, 18], "block": "air" },
+        { "op": "box", "from": [15, 0, 15], "to": [15, 2, 16], "block": "$plinth_stone" },
+        { "op": "set", "pos": [15, 0, 17], "block": "$plinth_stone" },
+        { "op": "set", "pos": [15, 1, 17], "block": "stone_brick_stairs[facing=north]" },
+        { "op": "set", "pos": [15, 2, 16], "block": "stone_bricks" },
+        { "op": "door", "pos": [15, 3, 14], "block": "dark_oak_door", "facing": "south" },
+        { "op": "box", "from": [10, 14, 9], "to": [20, 16, 11], "block": "air" },
+        { "op": "box", "from": [9, 14, 10], "to": [11, 16, 20], "block": "air" },
+        { "op": "box", "from": [14, 14, 7], "to": [20, 15, 7], "block": "$wall_stone" },
+        { "op": "box", "from": [7, 14, 14], "to": [7, 15, 20], "block": "$wall_stone" },
+        { "op": "box", "from": [14, 16, 7], "to": [15, 17, 7], "block": "$wall_stone" },
+        { "op": "box", "from": [18, 16, 7], "to": [20, 17, 7], "block": "$wall_stone" },
+        { "op": "box", "from": [7, 16, 14], "to": [7, 17, 15], "block": "$wall_stone" },
+        { "op": "box", "from": [7, 16, 18], "to": [7, 17, 20], "block": "$wall_stone" },
+        { "op": "box", "from": [14, 14, 12], "to": [20, 14, 12], "block": "stone_brick_wall" },
+        { "op": "box", "from": [12, 14, 14], "to": [12, 14, 20], "block": "stone_brick_wall" },
+        {
+          "op": "spiral_stairs",
+          "center": [10, 3, 10],
+          "height": 23,
+          "radius": 2,
+          "clockwise": true,
+          "floors": [3, 14, 25],
+          "railingBlock": "spruce_fence",
+          "pillarBlock": "deepslate_brick_wall",
+          "stairsBlock": "spruce_stairs",
+          "slabBlock": "spruce_slab"
+        },
+        { "op": "box", "from": [10, 6, 3], "to": [10, 8, 4], "block": "air" },
+        { "op": "box", "from": [3, 6, 10], "to": [4, 8, 10], "block": "air" },
+        { "op": "box", "from": [10, 18, 3], "to": [10, 20, 4], "block": "air" },
+        { "op": "box", "from": [3, 18, 10], "to": [4, 20, 10], "block": "air" }
+      ]
+    },
+    {
+      "id": "3_crown_deck_and_conical_spire",
+      "description": "Upper watchtower arcade, conical deepslate spire, copper finial, and warm lighting",
+      "ops": [
+        { "op": "cylinder", "center": [10, 26, 10], "radius": 7, "height": 2, "hollow": true, "thickness": 1.2, "block": "$wall_stone" },
+        { "op": "box", "from": [6, 26, 6], "to": [6, 30, 6], "block": "$wall_stone" },
+        { "op": "box", "from": [14, 26, 6], "to": [14, 30, 6], "block": "$wall_stone" },
+        { "op": "box", "from": [6, 26, 14], "to": [6, 30, 14], "block": "$wall_stone" },
+        { "op": "box", "from": [14, 26, 14], "to": [14, 30, 14], "block": "$wall_stone" },
+        { "op": "cylinder", "center": [10, 31, 10], "radius": 7, "height": 1, "hollow": false, "block": "spruce_planks" },
+        { "op": "cone", "baseCenter": [10, 31, 10], "radius": 8.0, "height": 11, "hollow": true, "curve": 0.45, "block": "$spire_roof" },
+        { "op": "set", "pos": [10, 41, 10], "block": "cut_copper" },
+        { "op": "set", "pos": [10, 42, 10], "block": "cut_copper" },
+        { "op": "set", "pos": [10, 43, 10], "block": "lightning_rod" },
+        { "op": "set", "pos": [8, 32, 8], "block": "lantern[hanging=false]" },
+        { "op": "set", "pos": [12, 32, 8], "block": "lantern[hanging=false]" },
+        { "op": "set", "pos": [8, 32, 12], "block": "lantern[hanging=false]" },
+        { "op": "set", "pos": [12, 32, 12], "block": "lantern[hanging=false]" },
+        { "op": "set", "pos": [10, 30, 10], "block": "lantern[hanging=true]" },
+        { "op": "set", "pos": [7, 12, 10], "block": "lantern[hanging=true]" },
+        { "op": "set", "pos": [13, 12, 10], "block": "lantern[hanging=true]" },
+        { "op": "set", "pos": [10, 12, 7], "block": "lantern[hanging=true]" },
+        { "op": "set", "pos": [7, 24, 10], "block": "lantern[hanging=true]" },
+        { "op": "set", "pos": [13, 24, 10], "block": "lantern[hanging=true]" },
+        { "op": "set", "pos": [10, 24, 7], "block": "lantern[hanging=true]" },
+        { "op": "set", "pos": [7, 26, 7], "block": "lantern[hanging=false]" },
+        { "op": "set", "pos": [13, 26, 13], "block": "lantern[hanging=false]" },
+        { "op": "set", "pos": [17, 4, 14], "block": "wall_torch[facing=south]" }
+      ]
+    }
+  ]
+}

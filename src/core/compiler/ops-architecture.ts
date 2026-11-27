@@ -11,9 +11,8 @@ import type {
   SpiralStairsOpSchema,
   StairsRunOpSchema,
 } from '../schema.ts';
-import type { BlockSpec, HorizontalDir } from '../types.ts';
+import type { BlockSpec, HorizontalDir, VoxelVolume } from '../types.ts';
 import { dirOffset, oppositeDir, rotateHorizontalDir } from '../registry/transform.ts';
-import type { VoxelGrid } from '../voxel-grid.ts';
 import { AIR_STATE } from '../voxel-grid.ts';
 import { type CompileContext, normalizeBoxBounds } from './compile-context.ts';
 
@@ -29,7 +28,7 @@ type DoubleChestOp = ResolvedOp<z.infer<typeof DoubleChestOpSchema>>;
 
 function computeSlopeAndBacking(
   ctx: CompileContext,
-  grid: VoxelGrid,
+  grid: VoxelVolume,
   x: number,
   y: number,
   z: number,
@@ -43,7 +42,7 @@ function computeSlopeAndBacking(
 }
 
 export function executeGableRoofOp(
-  grid: VoxelGrid,
+  grid: VoxelVolume,
   op: GableRoofOp,
   ctx: CompileContext,
   seed: number
@@ -197,7 +196,7 @@ export function executeGableRoofOp(
 }
 
 export function executeHipRoofOp(
-  grid: VoxelGrid,
+  grid: VoxelVolume,
   op: HipRoofOp,
   ctx: CompileContext,
   seed: number
@@ -286,7 +285,7 @@ interface RoofCandidate {
  * and exterior-only gables (eliminates stray interior overhangs and seam holes).
  */
 export function executeCompoundRoofOp(
-  grid: VoxelGrid,
+  grid: VoxelVolume,
   op: CompoundRoofOp,
   ctx: CompileContext,
   seed: number
@@ -573,7 +572,7 @@ export function executeCompoundRoofOp(
 }
 
 export function executeArchOp(
-  grid: VoxelGrid,
+  grid: VoxelVolume,
   op: ArchOp,
   ctx: CompileContext,
   seed: number
@@ -645,7 +644,7 @@ export function executeArchOp(
 }
 
 export function executeStairsRunOp(
-  grid: VoxelGrid,
+  grid: VoxelVolume,
   op: StairsRunOp,
   ctx: CompileContext,
   seed: number
@@ -753,7 +752,7 @@ function tangentToFacing(dx: number, dz: number, cw: boolean): HorizontalDir {
 }
 
 export function executeSpiralStairsOp(
-  grid: VoxelGrid,
+  grid: VoxelVolume,
   op: SpiralStairsOp,
   ctx: CompileContext,
   seed: number
@@ -922,7 +921,7 @@ export function executeSpiralStairsOp(
 }
 
 export function executeDoorOp(
-  grid: VoxelGrid,
+  grid: VoxelVolume,
   op: DoorOp,
   ctx: CompileContext,
   seed: number
@@ -970,7 +969,7 @@ export function executeDoorOp(
 }
 
 export function executeBedOp(
-  grid: VoxelGrid,
+  grid: VoxelVolume,
   op: BedOp,
   ctx: CompileContext,
   seed: number
@@ -1005,7 +1004,7 @@ export function executeBedOp(
 }
 
 export function executeDoubleChestOp(
-  grid: VoxelGrid,
+  grid: VoxelVolume,
   op: DoubleChestOp,
   ctx: CompileContext,
   seed: number

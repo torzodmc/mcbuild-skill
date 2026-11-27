@@ -12,7 +12,7 @@ import type {
   ResolvedOp,
   ScatterOpSchema,
 } from '../schema.ts';
-import type { MirrorAxis, Rotation, Vec3 } from '../types.ts';
+import type { MirrorAxis, Rotation, Vec3, VoxelVolume } from '../types.ts';
 import {
   transformBlockState,
   transformCoord,
@@ -30,7 +30,7 @@ type ScatterOp = ResolvedOp<z.infer<typeof ScatterOpSchema>>;
 type ClearanceOp = ResolvedOp<z.infer<typeof ClearanceOpSchema>>;
 
 export type OpRunnerFn = (
-  grid: VoxelGrid,
+  grid: VoxelVolume,
   ops: BuildOp[],
   ctx: CompileContext,
   baseSeed: number
@@ -140,7 +140,7 @@ export function offsetBuildOp(op: BuildOp, off: Vec3): BuildOp {
 }
 
 export function executePlaceOp(
-  grid: VoxelGrid,
+  grid: VoxelVolume,
   op: PlaceOp,
   ctx: CompileContext,
   seed: number,
@@ -213,7 +213,7 @@ export function executePlaceOp(
 }
 
 export function executeRepeatOp(
-  grid: VoxelGrid,
+  grid: VoxelVolume,
   op: RepeatOp,
   ctx: CompileContext,
   seed: number,
@@ -263,7 +263,7 @@ export function executeRepeatOp(
 }
 
 export function executeInZoneOp(
-  grid: VoxelGrid,
+  grid: VoxelVolume,
   op: InZoneOp,
   ctx: CompileContext,
   seed: number,
@@ -305,7 +305,7 @@ export function executeInZoneOp(
 }
 
 export function executeClearanceOp(
-  grid: VoxelGrid,
+  grid: VoxelVolume,
   op: ClearanceOp,
   ctx: CompileContext
 ): void {
@@ -323,7 +323,7 @@ export function executeClearanceOp(
 }
 
 export function executePolarRepeatOp(
-  grid: VoxelGrid,
+  grid: VoxelVolume,
   op: PolarRepeatOp,
   ctx: CompileContext,
   seed: number,
@@ -383,7 +383,7 @@ export function executePolarRepeatOp(
 }
 
 export function executeMirrorOp(
-  grid: VoxelGrid,
+  grid: VoxelVolume,
   op: MirrorOp,
   ctx: CompileContext
 ): void {
@@ -392,9 +392,9 @@ export function executeMirrorOp(
 
   const snapshot: {
     pos: Vec3;
-    state: ReturnType<VoxelGrid['get']>;
+    state: ReturnType<VoxelVolume['get']>;
     locks?: Set<string>;
-    te?: ReturnType<VoxelGrid['getTileEntity']>;
+    te?: ReturnType<VoxelVolume['getTileEntity']>;
   }[] = [];
 
   for (let y = minY; y <= maxY; y++) {
@@ -448,7 +448,7 @@ function normalizeTargetSet(target: string | string[]): Set<string> {
 }
 
 export function executeReplaceOp(
-  grid: VoxelGrid,
+  grid: VoxelVolume,
   op: ReplaceOp,
   ctx: CompileContext,
   seed: number
@@ -471,7 +471,7 @@ export function executeReplaceOp(
 }
 
 export function executeScatterOp(
-  grid: VoxelGrid,
+  grid: VoxelVolume,
   op: ScatterOp,
   ctx: CompileContext,
   seed: number

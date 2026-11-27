@@ -1,4 +1,4 @@
-import type { CanonicalBlockState, HorizontalDir } from '../types.ts';
+import type { CanonicalBlockState, HorizontalDir, Vec3, VoxelVolume } from '../types.ts';
 import type { BlockRegistry } from '../registry/block-registry.ts';
 import { sortProperties } from '../registry/block-registry.ts';
 import { dirOffset, oppositeDir, rotateHorizontalDir } from '../registry/transform.ts';
@@ -180,7 +180,7 @@ function canWallConnect(neighbor: CanonicalBlockState, dir: HorizontalDir): bool
   return isFullSolidCube(neighbor) && !isGlassLike(neighbor.name);
 }
 
-function computeStairShape(grid: VoxelGrid, x: number, y: number, z: number, state: CanonicalBlockState): string {
+function computeStairShape(grid: VoxelVolume, x: number, y: number, z: number, state: CanonicalBlockState): string {
   const facing = state.properties.facing as HorizontalDir;
   const half = state.properties.half ?? 'bottom';
   if (!facing) return 'straight';
@@ -229,6 +229,107 @@ function computeStairShape(grid: VoxelGrid, x: number, y: number, z: number, sta
   return 'straight';
 }
 
+function resolveAutoStateAt(
+  target: VoxelVolume,
+  lookup: VoxelVolume,
+  x: number,
+  y: number,
+  z: number,
+  state: CanonicalBlockState,
+  idx: number,
+  explicitLocks: Map<number, Set<string>>,
+  registry: BlockRegistry
+): void {
+  const locks = explicitLocks.get(idx);
+  const props = { ...state.properties };
+  let changed = false;
+
+  const setIfUnlocked = (key: string, val: string) => {
+    if (locks?.has(key)) return;
+    if (props[key] !== val) {
+      props[key] = val;
+      changed = true;
+    }
+  };
+
+  if (isFence(state.name)) {
+    for (const dir of HORIZONTAL_DIRS) {
+      const [dx, , dz] = dirOffset(dir);
+      const nb = lookup.get(x + dx, y, z + dz);
+      setIfUnlocked(dir, canFenceConnect(state.name, nb, dir) ? 'true' : 'false');
+    }
+  } else if (isPaneOrBars(state.name)) {
+    for (const dir of HORIZONTAL_DIRS) {
+      const [dx, , dz] = dirOffset(dir);
+      const nb = lookup.get(x + dx, y, z + dz);
+      setIfUnlocked(dir, canPaneConnect(nb) ? 'true' : 'false');
+    }
+  } else if (isWall(state.name)) {
+    const above = lookup.get(x, y + 1, z);
+    const aboveSolid = isFullSolidCube(above);
+    const conn: Record<HorizontalDir, boolean> = {
+      north: false,
+      east: false,
+      south: false,
+      west: false,
+    };
+    for (const dir of HORIZONTAL_DIRS) {
+      const [dx, , dz] = dirOffset(dir);
+      const nb = lookup.get(x + dx, y, z + dz);
+      const c = canWallConnect(nb, dir);
+      conn[dir] = c;
+      if (!c) {
+        setIfUnlocked(dir, 'none');
+      } else {
+        const nbAbove = lookup.get(x + dx, y + 1, z + dz);
+        const tall = aboveSolid || isWall(above.name) || isFullSolidCube(nbAbove);
+        setIfUnlocked(dir, tall ? 'tall' : 'low');
+      }
+    }
+    const straightNS = conn.north && conn.south && !conn.east && !conn.west;
+    const straightEW = conn.east && conn.west && !conn.north && !conn.south;
+    const shouldUp = !((straightNS || straightEW) && isAirName(above.name));
+    setIfUnlocked('up', shouldUp ? 'true' : 'false');
+  } else if (state.name.endsWith('_stairs')) {
+    const shape = computeStairShape(lookup, x, y, z, state);
+    setIfUnlocked('shape', shape);
+  } else if (state.name === 'minecraft:redstone_wire') {
+    const above = lookup.get(x, y + 1, z);
+    const aboveBlocksStepUp = isFullSolidCube(above);
+
+    for (const dir of HORIZONTAL_DIRS) {
+      const [dx, , dz] = dirOffset(dir);
+      const side = lookup.get(x + dx, y, z + dz);
+      const sideUp = lookup.get(x + dx, y + 1, z + dz);
+      const sideDown = lookup.get(x + dx, y - 1, z + dz);
+
+      if (!aboveBlocksStepUp && isFullSolidCube(side) && sideUp.name === 'minecraft:redstone_wire') {
+        setIfUnlocked(dir, 'up');
+      } else if (isRedstoneWireTarget(side, dir)) {
+        setIfUnlocked(dir, 'side');
+      } else if (!isFullSolidCube(side) && sideDown.name === 'minecraft:redstone_wire') {
+        setIfUnlocked(dir, 'side');
+      } else {
+        setIfUnlocked(dir, 'none');
+      }
+    }
+  }
+
+  if (changed) {
+    const allowed = registry.getAllowedProperties(state.name);
+    const filtered: Record<string, string> = {};
+    for (const [k, v] of Object.entries(props)) {
+      if (k in allowed && allowed[k].includes(v)) {
+        filtered[k] = v;
+      }
+    }
+    target.set(x, y, z, {
+      name: state.name,
+      properties: sortProperties(filtered),
+    });
+  }
+}
+
 /**
  * Post-compilation pass that computes vanilla Minecraft neighbor-dependent states
  * (fences, iron bars, glass panes, walls, corner stairs, redstone wire connections)
@@ -239,97 +340,64 @@ export function resolveAutoStates(
   explicitLocks: Map<number, Set<string>>,
   registry: BlockRegistry
 ): void {
-  // Snapshot original block grid so neighbor queries don't cascade inconsistently
   const snapshot = grid.clone();
-
   snapshot.forEachNonAir((x, y, z, state, idx) => {
-    const locks = explicitLocks.get(idx);
-    const props = { ...state.properties };
-    let changed = false;
-
-    const setIfUnlocked = (key: string, val: string) => {
-      if (locks?.has(key)) return;
-      if (props[key] !== val) {
-        props[key] = val;
-        changed = true;
-      }
-    };
-
-    if (isFence(state.name)) {
-      for (const dir of HORIZONTAL_DIRS) {
-        const [dx, , dz] = dirOffset(dir);
-        const nb = snapshot.get(x + dx, y, z + dz);
-        setIfUnlocked(dir, canFenceConnect(state.name, nb, dir) ? 'true' : 'false');
-      }
-    } else if (isPaneOrBars(state.name)) {
-      for (const dir of HORIZONTAL_DIRS) {
-        const [dx, , dz] = dirOffset(dir);
-        const nb = snapshot.get(x + dx, y, z + dz);
-        setIfUnlocked(dir, canPaneConnect(nb) ? 'true' : 'false');
-      }
-    } else if (isWall(state.name)) {
-      const above = snapshot.get(x, y + 1, z);
-      const aboveSolid = isFullSolidCube(above);
-      const conn: Record<HorizontalDir, boolean> = {
-        north: false,
-        east: false,
-        south: false,
-        west: false,
-      };
-      for (const dir of HORIZONTAL_DIRS) {
-        const [dx, , dz] = dirOffset(dir);
-        const nb = snapshot.get(x + dx, y, z + dz);
-        const c = canWallConnect(nb, dir);
-        conn[dir] = c;
-        if (!c) {
-          setIfUnlocked(dir, 'none');
-        } else {
-          const nbAbove = snapshot.get(x + dx, y + 1, z + dz);
-          const tall = aboveSolid || isWall(above.name) || isFullSolidCube(nbAbove);
-          setIfUnlocked(dir, tall ? 'tall' : 'low');
-        }
-      }
-      const straightNS = conn.north && conn.south && !conn.east && !conn.west;
-      const straightEW = conn.east && conn.west && !conn.north && !conn.south;
-      const shouldUp = !((straightNS || straightEW) && isAirName(above.name));
-      setIfUnlocked('up', shouldUp ? 'true' : 'false');
-    } else if (state.name.endsWith('_stairs')) {
-      const shape = computeStairShape(snapshot, x, y, z, state);
-      setIfUnlocked('shape', shape);
-    } else if (state.name === 'minecraft:redstone_wire') {
-      const above = snapshot.get(x, y + 1, z);
-      const aboveBlocksStepUp = isFullSolidCube(above);
-
-      for (const dir of HORIZONTAL_DIRS) {
-        const [dx, , dz] = dirOffset(dir);
-        const side = snapshot.get(x + dx, y, z + dz);
-        const sideUp = snapshot.get(x + dx, y + 1, z + dz);
-        const sideDown = snapshot.get(x + dx, y - 1, z + dz);
-
-        if (!aboveBlocksStepUp && isFullSolidCube(side) && sideUp.name === 'minecraft:redstone_wire') {
-          setIfUnlocked(dir, 'up');
-        } else if (isRedstoneWireTarget(side, dir)) {
-          setIfUnlocked(dir, 'side');
-        } else if (!isFullSolidCube(side) && sideDown.name === 'minecraft:redstone_wire') {
-          setIfUnlocked(dir, 'side');
-        } else {
-          setIfUnlocked(dir, 'none');
-        }
-      }
-    }
-
-    if (changed) {
-      const allowed = registry.getAllowedProperties(state.name);
-      const filtered: Record<string, string> = {};
-      for (const [k, v] of Object.entries(props)) {
-        if (k in allowed && allowed[k].includes(v)) {
-          filtered[k] = v;
-        }
-      }
-      grid.set(x, y, z, {
-        name: state.name,
-        properties: sortProperties(filtered),
-      });
-    }
+    resolveAutoStateAt(grid, snapshot, x, y, z, state, idx, explicitLocks, registry);
   });
+}
+
+/**
+ * Resolves auto-states cleanly on specific world seam coordinates inside a large
+ * SparseChunkGrid without cloning the entire world volume.
+ */
+export function resolveSparseAutoStatesAtCoords(
+  world: VoxelVolume,
+  coords: Iterable<Vec3>,
+  explicitLocks: Map<number, Set<string>>,
+  registry: BlockRegistry
+): void {
+  const snapshotMap = new Map<number, CanonicalBlockState>();
+  const uniqueCoords: Array<{ pos: Vec3; idx: number }> = [];
+
+  for (const [rawX, rawY, rawZ] of coords) {
+    const x = Math.round(rawX);
+    const y = Math.round(rawY);
+    const z = Math.round(rawZ);
+    if (!world.inBounds(x, y, z)) continue;
+    const idx = world.index(x, y, z);
+    if (snapshotMap.has(idx)) continue;
+    const st = world.get(x, y, z);
+    snapshotMap.set(idx, { name: st.name, properties: { ...st.properties } });
+    if (!isAirName(st.name)) {
+      uniqueCoords.push({ pos: [x, y, z], idx });
+    }
+  }
+
+  const lookupView: VoxelVolume = {
+    size: world.size,
+    volume: world.volume,
+    palette: world.palette,
+    inBounds: (x, y, z) => world.inBounds(x, y, z),
+    index: (x, y, z) => world.index(x, y, z),
+    getPaletteIndex: (x, y, z) => world.getPaletteIndex(x, y, z),
+    get: (x, y, z) => {
+      if (!world.inBounds(x, y, z)) return world.get(x, y, z);
+      const cached = snapshotMap.get(world.index(x, y, z));
+      return cached ?? world.get(x, y, z);
+    },
+    getName: (x, y, z) => lookupView.get(x, y, z).name,
+    isAir: (x, y, z) => isAirName(lookupView.get(x, y, z).name),
+    set: (...args) => world.set(...args),
+    setTileEntity: (...args) => world.setTileEntity(...args),
+    getTileEntity: (...args) => world.getTileEntity(...args),
+    getAllTileEntities: () => world.getAllTileEntities(),
+    countNonAir: () => world.countNonAir(),
+    forEachNonAir: (cb) => world.forEachNonAir(cb),
+    computeBillOfMaterials: () => world.computeBillOfMaterials(),
+  };
+
+  for (const { pos: [x, y, z], idx } of uniqueCoords) {
+    const st = snapshotMap.get(idx)!;
+    resolveAutoStateAt(world, lookupView, x, y, z, st, idx, explicitLocks, registry);
+  }
 }

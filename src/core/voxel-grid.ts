@@ -4,6 +4,7 @@ import type {
   MaterialEntry,
   TileEntityData,
   Vec3,
+  VoxelVolume,
 } from './types.ts';
 import { blockToSurvivalItem } from './registry/aliases.ts';
 import { formatBlockState, sortProperties } from './registry/block-registry.ts';
@@ -17,7 +18,59 @@ export function isAirName(name: string): boolean {
   return name === 'minecraft:air' || name === 'minecraft:cave_air' || name === 'minecraft:void_air';
 }
 
-export class VoxelGrid {
+export function matchesBlockMask(current: CanonicalBlockState, mask?: BlockMask): boolean {
+  if (!mask || mask === 'replace_all') return true;
+  if (mask === 'only_air') return isAirName(current.name);
+  if (mask === 'only_solid') return !isAirName(current.name);
+  if (typeof mask === 'object') {
+    const matchesName = (list: string[]) =>
+      list.some((raw) => {
+        const m = raw.trim().toLowerCase();
+        return m === current.name || `minecraft:${m}` === current.name;
+      });
+    if (Array.isArray(mask.only) && mask.only.length > 0 && !matchesName(mask.only)) {
+      return false;
+    }
+    if (Array.isArray(mask.except) && mask.except.length > 0 && matchesName(mask.except)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function accumulateMaterialEntry(
+  counts: Map<string, { block: string; count: number }>,
+  state: CanonicalBlockState
+): void {
+  const itemSpec = blockToSurvivalItem(state);
+  if (!itemSpec) return;
+  const cur = counts.get(itemSpec.item);
+  if (cur) {
+    cur.count += itemSpec.count;
+  } else {
+    counts.set(itemSpec.item, { block: state.name, count: itemSpec.count });
+  }
+}
+
+export function finalizeMaterialEntries(
+  counts: Map<string, { block: string; count: number }>
+): MaterialEntry[] {
+  const entries: MaterialEntry[] = [];
+  for (const [item, info] of counts.entries()) {
+    entries.push({
+      block: info.block,
+      item,
+      count: info.count,
+      stacks: Math.floor(info.count / 64),
+      remainder: info.count % 64,
+      shulkers: Number((info.count / 1728).toFixed(2)),
+    });
+  }
+  entries.sort((a, b) => b.count - a.count || a.item.localeCompare(b.item));
+  return entries;
+}
+
+export class VoxelGrid implements VoxelVolume {
   readonly size: Vec3;
   readonly data: Uint16Array;
   readonly palette: CanonicalBlockState[];
@@ -82,26 +135,6 @@ export class VoxelGrid {
     return idx;
   }
 
-  private matchesMask(current: CanonicalBlockState, mask?: BlockMask): boolean {
-    if (!mask || mask === 'replace_all') return true;
-    if (mask === 'only_air') return isAirName(current.name);
-    if (mask === 'only_solid') return !isAirName(current.name);
-    if (typeof mask === 'object') {
-      const matchesName = (list: string[]) =>
-        list.some((raw) => {
-          const m = raw.trim().toLowerCase();
-          return m === current.name || `minecraft:${m}` === current.name;
-        });
-      if (Array.isArray(mask.only) && mask.only.length > 0 && !matchesName(mask.only)) {
-        return false;
-      }
-      if (Array.isArray(mask.except) && mask.except.length > 0 && matchesName(mask.except)) {
-        return false;
-      }
-    }
-    return true;
-  }
-
   /**
    * Sets a voxel at integer coordinates. Returns true if inside bounds and written,
    * false if skipped by mask or out of bounds.
@@ -121,7 +154,7 @@ export class VoxelGrid {
     const idx = this.index(ix, iy, iz);
     if (mask && mask !== 'replace_all') {
       const current = this.palette[this.data[idx]];
-      if (!this.matchesMask(current, mask)) return false;
+      if (!matchesBlockMask(current, mask)) return false;
     }
 
     const pIdx = this.getOrAddPaletteIndex(state);
@@ -173,6 +206,10 @@ export class VoxelGrid {
     return this.tileEntities.get(this.index(x, y, z));
   }
 
+  getAllTileEntities(): TileEntityData[] {
+    return Array.from(this.tileEntities.values());
+  }
+
   countNonAir(): number {
     let count = 0;
     for (let i = 0; i < this.data.length; i++) {
@@ -216,32 +253,10 @@ export class VoxelGrid {
     for (let i = 0; i < this.data.length; i++) {
       const pIdx = this.data[i];
       if (pIdx === 0) continue;
-      const state = this.palette[pIdx];
-      const itemSpec = blockToSurvivalItem(state);
-      if (!itemSpec) continue;
-
-      const cur = counts.get(itemSpec.item);
-      if (cur) {
-        cur.count += itemSpec.count;
-      } else {
-        counts.set(itemSpec.item, { block: state.name, count: itemSpec.count });
-      }
+      accumulateMaterialEntry(counts, this.palette[pIdx]);
     }
 
-    const entries: MaterialEntry[] = [];
-    for (const [item, info] of counts.entries()) {
-      entries.push({
-        block: info.block,
-        item,
-        count: info.count,
-        stacks: Math.floor(info.count / 64),
-        remainder: info.count % 64,
-        shulkers: Number((info.count / 1728).toFixed(2)),
-      });
-    }
-
-    entries.sort((a, b) => b.count - a.count || a.item.localeCompare(b.item));
-    return entries;
+    return finalizeMaterialEntries(counts);
   }
 
   clone(): VoxelGrid {

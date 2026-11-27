@@ -1,5 +1,6 @@
-import type { CanonicalBlockState, LintIssue } from '../types.ts';
+import type { CanonicalBlockState, LintIssue, ResolvedPlacement, Vec3 } from '../types.ts';
 import type { SpatialLintResult } from '../linter/spatial-linter.ts';
+import type { SparseChunkGrid } from '../sparse-grid.ts';
 import { VoxelGrid, isAirName } from '../voxel-grid.ts';
 import { getBlockColorInfo } from './block-palette-colors.ts';
 import { RgbaCanvas, type RgbaColor } from './png-encoder.ts';
@@ -613,4 +614,463 @@ export function renderViewsPng(
   }
 
   return sheet.toPng();
+}
+
+const MODULE_WIRE_COLORS: RgbaColor[] = [
+  [56, 189, 248, 255],
+  [52, 211, 153, 255],
+  [251, 191, 36, 255],
+  [192, 132, 252, 255],
+  [248, 113, 113, 255],
+  [251, 146, 60, 255],
+];
+
+function getModuleWireColor(modName: string): RgbaColor {
+  let h = 0;
+  for (let i = 0; i < modName.length; i++) h = (h * 31 + modName.charCodeAt(i)) | 0;
+  return MODULE_WIRE_COLORS[Math.abs(h) % MODULE_WIRE_COLORS.length];
+}
+
+function renderSparseIsoPanel(
+  world: SparseChunkGrid,
+  cropMin: Vec3,
+  cropMax: Vec3,
+  panelW: number,
+  panelH: number,
+  angle: 'iso-se' | 'iso-sw' | 'iso-nw' | 'iso-ne',
+  maxYClip: number,
+  label: string,
+  issues?: LintIssue[],
+  showMarkers = true
+): RgbaCanvas {
+  const canvas = new RgbaCanvas(panelW, panelH, [18, 25, 38, 255]);
+  const sx = Math.max(1, cropMax[0] - cropMin[0] + 1);
+  const sy = Math.max(1, Math.min(cropMax[1], maxYClip) + 1);
+  const sz = Math.max(1, cropMax[2] - cropMin[2] + 1);
+
+  const su = angle === 'iso-se' || angle === 'iso-nw' ? sx : sz;
+  const sv = angle === 'iso-se' || angle === 'iso-nw' ? sz : sx;
+
+  const availW = panelW - 28;
+  const availH = panelH - 42;
+  const tw = Math.min(8, Math.min(availW / Math.max(1, su + sv), availH / Math.max(1, (su + sv) * 0.5 + sy * 1.15)));
+  const th = tw * 0.5;
+  const bh = tw * 1.15;
+
+  const projH = (su + sv) * th + sy * bh;
+  const originX = panelW * 0.5 + (sv - su) * tw * 0.5;
+  const topMargin = 26 + Math.max(0, (availH - projH) * 0.5);
+  const originY = topMargin + sy * bh;
+
+  const zBuf = new Float32Array(panelW * panelH);
+  zBuf.fill(-Infinity);
+
+  const isClippedOpaqueCube = (wx: number, wy: number, wz: number): boolean => {
+    if (wy > maxYClip || !world.inBounds(wx, wy, wz)) return false;
+    const st = world.get(wx, wy, wz);
+    if (isAirName(st.name)) return false;
+    const info = getBlockColorInfo(st);
+    return info.alpha === 255 && info.shape === 'cube';
+  };
+
+  // Iterate only active non-air chunks inside crop bounds & paint with exact depth buffer
+  world.forEachNonAirInBox([cropMin[0], 0, cropMin[2]], [cropMax[0], maxYClip, cropMax[2]], (wx, wy, wz, st) => {
+    const lx = wx - cropMin[0];
+    const lz = wz - cropMin[2];
+    const { u, v } = worldToIsoUV(lx, lz, sx, sz, angle);
+    const info = getBlockColorInfo(st);
+
+    // Quick visibility cull on viewer-facing sides
+    if (info.alpha === 255 && info.shape === 'cube') {
+      const [offUX, offUZ] = isoUVToWorld(u + 1, v, sx, sz, angle);
+      const [offVX, offVZ] = isoUVToWorld(u, v + 1, sx, sz, angle);
+      const nuX = cropMin[0] + offUX;
+      const nuZ = cropMin[2] + offUZ;
+      const nvX = cropMin[0] + offVX;
+      const nvZ = cropMin[2] + offVZ;
+      if (
+        isClippedOpaqueCube(wx, wy + 1, wz) &&
+        isClippedOpaqueCube(nuX, wy, nuZ) &&
+        isClippedOpaqueCube(nvX, wy, nvZ)
+      ) {
+        return;
+      }
+    }
+
+    const screenX = originX + (u - v) * tw;
+    const screenY = originY + (u + v) * th - wy * bh;
+    const depth = (u + v) * 1.0001 + wy * 0.02;
+
+    const px0 = Math.floor(screenX - Math.max(0.5, tw));
+    const px1 = Math.ceil(screenX + Math.max(0.5, tw));
+    const py0 = Math.floor(screenY - Math.max(1, bh + th));
+    const py1 = Math.ceil(screenY + Math.max(0.5, th));
+
+    const yFactor = info.emissive ? 1.0 : Math.max(0.68, 0.78 + 0.22 * (wy / Math.max(1, sy)));
+    const [lr, lg, lb] = shadeRgb(info.r, info.g, info.b, yFactor);
+    const [tr, tg, tb] = shadeRgb(info.r, info.g, info.b, Math.min(1.08, yFactor + 0.14));
+
+    for (let py = py0; py <= py1; py++) {
+      if (py < 21 || py >= panelH) continue;
+      const isTopPart = py <= Math.floor(screenY - bh * 0.65);
+      const r = isTopPart ? tr : lr;
+      const g = isTopPart ? tg : lg;
+      const b = isTopPart ? tb : lb;
+      for (let px = px0; px <= px1; px++) {
+        if (px < 0 || px >= panelW) continue;
+        const pIdx = py * panelW + px;
+        const pixelDepth = depth + (isTopPart ? 0.004 : 0);
+        if (pixelDepth >= zBuf[pIdx]) {
+          zBuf[pIdx] = pixelDepth;
+          canvas.blendPixel(px, py, r, g, b, info.alpha);
+        }
+      }
+    }
+  });
+
+  if (showMarkers && issues) {
+    for (const iss of issues) {
+      if (!iss.pos) continue;
+      const [ix, iy, iz] = iss.pos;
+      if (ix < cropMin[0] || ix > cropMax[0] || iz < cropMin[2] || iz > cropMax[2] || iy > maxYClip) continue;
+      const { u, v } = worldToIsoUV(ix - cropMin[0], iz - cropMin[2], sx, sz, angle);
+      const px = Math.round(originX + (u - v) * tw);
+      const py = Math.round(originY + (u + v) * th - iy * bh);
+      const col: RgbaColor =
+        iss.severity === 'error' ? [244, 63, 94, 240] : [245, 158, 11, 230];
+      drawMarkerDiamond(canvas, px, py, col, 4);
+    }
+  }
+
+  canvas.drawRectOutline(0, 0, panelW, panelH, [45, 58, 82, 255]);
+  canvas.fillRect(1, 1, panelW - 2, 20, [13, 18, 28, 225]);
+  canvas.drawText(8, 7, label, [215, 228, 248, 255], 1);
+  return canvas;
+}
+
+function renderSparseTopPlanPanel(
+  world: SparseChunkGrid,
+  placements: ResolvedPlacement[],
+  cropMin: Vec3,
+  cropMax: Vec3,
+  panelW: number,
+  panelH: number,
+  label: string,
+  issues?: LintIssue[],
+  showLabels = true
+): RgbaCanvas {
+  const canvas = new RgbaCanvas(panelW, panelH, [18, 25, 38, 255]);
+  const sx = Math.max(1, cropMax[0] - cropMin[0] + 1);
+  const sz = Math.max(1, cropMax[2] - cropMin[2] + 1);
+  const scale = Math.min((panelW - 24) / sx, (panelH - 36) / sz);
+  const offX = (panelW - sx * scale) * 0.5;
+  const offY = 24 + (panelH - 28 - sz * scale) * 0.5;
+  const maxY = Math.max(1, world.size[1] - 1);
+
+  const heightBuf = new Int32Array(panelW * panelH);
+  heightBuf.fill(-1);
+
+  world.forEachNonAirInBox([cropMin[0], 0, cropMin[2]], cropMax, (wx, wy, wz, st) => {
+    const px0 = Math.floor(offX + (wx - cropMin[0]) * scale);
+    const py0 = Math.floor(offY + (wz - cropMin[2]) * scale);
+    const px1 = Math.max(px0, Math.floor(offX + (wx - cropMin[0] + 1) * scale - 0.01));
+    const py1 = Math.max(py0, Math.floor(offY + (wz - cropMin[2] + 1) * scale - 0.01));
+    const info = getBlockColorInfo(st);
+    const boost = info.emissive ? 1.0 : 0.72 + (0.28 * wy) / maxY;
+    const [r, g, b] = shadeRgb(info.r, info.g, info.b, boost);
+
+    for (let py = py0; py <= py1; py++) {
+      if (py < 21 || py >= panelH) continue;
+      for (let px = px0; px <= px1; px++) {
+        if (px < 0 || px >= panelW) continue;
+        const pIdx = py * panelW + px;
+        if (wy > heightBuf[pIdx]) {
+          heightBuf[pIdx] = wy;
+          canvas.blendPixel(px, py, r, g, b, info.alpha);
+        }
+      }
+    }
+  });
+
+  if (showLabels) {
+    const labeledModules = new Set<string>();
+    for (const pl of placements) {
+      const rx0 = Math.round(offX + (pl.from[0] - cropMin[0]) * scale);
+      const ry0 = Math.round(offY + (pl.from[2] - cropMin[2]) * scale);
+      const rw = Math.max(4, Math.round((pl.to[0] - pl.from[0] + 1) * scale));
+      const rh = Math.max(4, Math.round((pl.to[2] - pl.from[2] + 1) * scale));
+      const col = getModuleWireColor(pl.module);
+      canvas.drawRectOutline(rx0, ry0, rw, rh, [col[0], col[1], col[2], 185]);
+      // Label first instance of each module + non-repeated landmarks
+      if (!labeledModules.has(pl.module) || rw >= 44) {
+        labeledModules.add(pl.module);
+        const tag = pl.id.slice(0, 12);
+        canvas.fillRect(rx0 + 2, ry0 + 2, tag.length * 6 + 4, 11, [11, 15, 24, 210]);
+        canvas.drawText(rx0 + 4, ry0 + 4, tag, col, 1);
+      }
+    }
+  }
+
+  if (issues) {
+    for (const iss of issues) {
+      if (!iss.pos) continue;
+      const [ix, , iz] = iss.pos;
+      const px = Math.round(offX + (ix - cropMin[0] + 0.5) * scale);
+      const py = Math.round(offY + (iz - cropMin[2] + 0.5) * scale);
+      drawMarkerDiamond(
+        canvas,
+        px,
+        py,
+        iss.severity === 'error' ? [244, 63, 94, 240] : [245, 158, 11, 230],
+        4
+      );
+    }
+  }
+
+  canvas.drawRectOutline(0, 0, panelW, panelH, [45, 58, 82, 255]);
+  canvas.fillRect(1, 1, panelW - 2, 20, [13, 18, 28, 225]);
+  canvas.drawText(8, 7, label, [215, 228, 248, 255], 1);
+  return canvas;
+}
+
+function renderSparseSectionZPanel(
+  world: SparseChunkGrid,
+  cropMin: Vec3,
+  cropMax: Vec3,
+  panelW: number,
+  panelH: number,
+  cutZ: number,
+  label: string
+): RgbaCanvas {
+  const canvas = new RgbaCanvas(panelW, panelH, [18, 25, 38, 255]);
+  const sx = Math.max(1, cropMax[0] - cropMin[0] + 1);
+  const sy = Math.max(1, cropMax[1] + 1);
+  const scale = Math.min((panelW - 24) / sx, (panelH - 36) / sy);
+  const offX = (panelW - sx * scale) * 0.5;
+  const offY = 24 + (panelH - 28 - sy * scale) * 0.5;
+  const zMin = Math.max(0, cutZ - 6);
+  const zBuf = new Int32Array(panelW * panelH);
+  zBuf.fill(-1);
+
+  world.forEachNonAirInBox([cropMin[0], 0, zMin], [cropMax[0], cropMax[1], cutZ], (wx, wy, wz, st) => {
+    const px0 = Math.floor(offX + (wx - cropMin[0]) * scale);
+    const py0 = Math.floor(offY + (sy - 1 - wy) * scale);
+    const px1 = Math.max(px0, Math.floor(offX + (wx - cropMin[0] + 1) * scale - 0.01));
+    const py1 = Math.max(py0, Math.floor(offY + (sy - wy) * scale - 0.01));
+    const depthDist = cutZ - wz;
+    const fade = depthDist === 0 ? 1.0 : Math.max(0.45, 0.85 - depthDist * 0.07);
+    const info = getBlockColorInfo(st);
+    const [r, g, b] = shadeRgb(info.r, info.g, info.b, fade);
+
+    for (let py = py0; py <= py1; py++) {
+      if (py < 21 || py >= panelH) continue;
+      for (let px = px0; px <= px1; px++) {
+        if (px < 0 || px >= panelW) continue;
+        const pIdx = py * panelW + px;
+        if (wz >= zBuf[pIdx]) {
+          zBuf[pIdx] = wz;
+          canvas.blendPixel(px, py, r, g, b, info.alpha);
+        }
+      }
+    }
+  });
+
+  canvas.drawRectOutline(0, 0, panelW, panelH, [45, 58, 82, 255]);
+  canvas.fillRect(1, 1, panelW - 2, 20, [13, 18, 28, 225]);
+  canvas.drawText(8, 7, label, [215, 228, 248, 255], 1);
+  return canvas;
+}
+
+/**
+ * Scale-adaptive 6-panel (1280x860) PNG contact sheet for massive 300-1000+ block sparse assemblies.
+ */
+export function renderAssemblyOverviewPng(
+  world: SparseChunkGrid,
+  placements: ResolvedPlacement[],
+  options: {
+    buildName?: string;
+    issues?: LintIssue[];
+    showMarkers?: boolean;
+    showLabels?: boolean;
+  } = {}
+): Uint8Array {
+  const rawBounds = world.getNonAirBounds();
+  const cropMin: Vec3 = rawBounds
+    ? [Math.max(0, rawBounds.min[0] - 2), 0, Math.max(0, rawBounds.min[2] - 2)]
+    : [0, 0, 0];
+  const cropMax: Vec3 = rawBounds
+    ? [
+        Math.min(world.size[0] - 1, rawBounds.max[0] + 2),
+        Math.min(world.size[1] - 1, rawBounds.max[1] + 1),
+        Math.min(world.size[2] - 1, rawBounds.max[2] + 2),
+      ]
+    : [world.size[0] - 1, world.size[1] - 1, world.size[2] - 1];
+
+  const cutY = Math.min(cropMax[1], Math.max(3, Math.floor(cropMax[1] * 0.25)));
+  const midZ = Math.floor((cropMin[2] + cropMax[2]) / 2);
+
+  const width = 1280;
+  const height = 860;
+  const padX = 12;
+  const gap = 10;
+  const headerH = 42;
+  const panelW = Math.floor((width - padX * 2 - gap * 2) / 3);
+  const panelH = Math.floor((height - headerH - gap * 3) / 2);
+
+  const sheet = new RgbaCanvas(width, height, [11, 15, 24, 255]);
+  sheet.fillRect(0, 0, width, headerH, [19, 27, 43, 255]);
+  sheet.fillRect(0, headerH - 1, width, 1, [45, 58, 82, 255]);
+
+  const title = (options.buildName ?? 'ASSEMBLY PREVIEW').slice(0, 38);
+  const errCount = (options.issues ?? []).filter((i) => i.severity === 'error').length;
+  const warnCount = (options.issues ?? []).filter((i) => i.severity === 'warning').length;
+  sheet.drawText(14, 15, title, [235, 242, 255, 255], 2);
+  const metaText = `WORLD ${world.size.join('X')} | BLOCKS ${world.countNonAir()} | WINGS ${placements.length} | ERR ${errCount} | WARN ${warnCount}`;
+  const metaColor: RgbaColor =
+    errCount > 0 ? [251, 113, 133, 255] : warnCount > 0 ? [251, 191, 36, 255] : [52, 211, 153, 255];
+  sheet.drawText(Math.max(460, width - metaText.length * 6 - 16), 18, metaText, metaColor, 1);
+
+  const panels = [
+    renderSparseIsoPanel(world, cropMin, cropMax, panelW, panelH, 'iso-se', cropMax[1], 'ISO SE OVERVIEW', options.issues, options.showMarkers !== false),
+    renderSparseIsoPanel(world, cropMin, cropMax, panelW, panelH, 'iso-sw', cropMax[1], 'ISO SW OVERVIEW', options.issues, options.showMarkers !== false),
+    renderSparseIsoPanel(world, cropMin, cropMax, panelW, panelH, 'iso-nw', cropMax[1], 'ISO NW OVERVIEW', options.issues, options.showMarkers !== false),
+    renderSparseTopPlanPanel(world, placements, cropMin, cropMax, panelW, panelH, 'TOP PLAN + REGIONS', options.issues, options.showLabels !== false),
+    renderSparseIsoPanel(world, cropMin, cropMax, panelW, panelH, 'iso-se', cutY, `CUTAWAY Y<= ${cutY}`, options.issues, options.showMarkers !== false),
+    renderSparseSectionZPanel(world, cropMin, cropMax, panelW, panelH, midZ, `SECTION Z=${midZ}`),
+  ];
+
+  for (let i = 0; i < panels.length; i++) {
+    const col = i % 3;
+    const row = Math.floor(i / 3);
+    sheet.blit(panels[i], padX + col * (panelW + gap), headerH + gap + row * (panelH + gap));
+  }
+
+  return sheet.toPng();
+}
+
+/**
+ * Fast (<50ms) Stage-1 wireframe massing & socket preview PNG for assembly planning before full detailing.
+ */
+export function renderAssemblyWireframePng(
+  worldSize: Vec3,
+  placements: ResolvedPlacement[],
+  connections: Array<{ fromPos: Vec3; toPos: Vec3 }>,
+  options: { buildName?: string } = {}
+): Uint8Array {
+  const width = 1280;
+  const height = 680;
+  const sheet = new RgbaCanvas(width, height, [11, 15, 24, 255]);
+  const headerH = 42;
+  sheet.fillRect(0, 0, width, headerH, [19, 27, 43, 255]);
+  sheet.fillRect(0, headerH - 1, width, 1, [45, 58, 82, 255]);
+  sheet.drawText(14, 15, `${(options.buildName ?? 'ASSEMBLY MASSING').slice(0, 38)} (WIREFRAME)`, [235, 242, 255, 255], 2);
+
+  const panelW = 620;
+  const panelH = 616;
+  const [sx, sy, sz] = worldSize;
+
+  // Left Panel: Top Massing Plan
+  const topPanel = new RgbaCanvas(panelW, panelH, [18, 25, 38, 255]);
+  const topScale = Math.min((panelW - 40) / Math.max(1, sx), (panelH - 50) / Math.max(1, sz));
+  const tOffX = (panelW - sx * topScale) * 0.5;
+  const tOffY = 28 + (panelH - 36 - sz * topScale) * 0.5;
+
+  topPanel.drawRectOutline(Math.round(tOffX), Math.round(tOffY), Math.round(sx * topScale), Math.round(sz * topScale), [51, 65, 85, 255]);
+  for (const pl of placements) {
+    const x0 = Math.round(tOffX + pl.from[0] * topScale);
+    const y0 = Math.round(tOffY + pl.from[2] * topScale);
+    const w = Math.max(4, Math.round(pl.size[0] * topScale));
+    const h = Math.max(4, Math.round(pl.size[2] * topScale));
+    const col = getModuleWireColor(pl.module);
+    topPanel.fillRect(x0, y0, w, h, [col[0], col[1], col[2], 45]);
+    topPanel.drawRectOutline(x0, y0, w, h, col);
+    topPanel.drawText(x0 + 3, y0 + 3, pl.id.slice(0, 14), col, 1);
+  }
+  for (const c of connections) {
+    topPanel.drawLine(
+      tOffX + c.fromPos[0] * topScale,
+      tOffY + c.fromPos[2] * topScale,
+      tOffX + c.toPos[0] * topScale,
+      tOffY + c.toPos[2] * topScale,
+      [52, 211, 153, 255]
+    );
+  }
+  topPanel.drawRectOutline(0, 0, panelW, panelH, [45, 58, 82, 255]);
+  topPanel.drawText(8, 7, 'TOP MASSING PLAN + SOCKETS', [215, 228, 248, 255], 1);
+  sheet.blit(topPanel, 14, 52);
+
+  // Right Panel: 3D Iso Wireframe Massing
+  const isoPanel = new RgbaCanvas(panelW, panelH, [18, 25, 38, 255]);
+  const tw = Math.min((panelW - 40) / Math.max(1, sx + sz), (panelH - 50) / Math.max(1, (sx + sz) * 0.5 + sy * 1.15));
+  const th = tw * 0.5;
+  const bh = tw * 1.15;
+  const origX = panelW * 0.5 + (sz - sx) * tw * 0.5;
+  const origY = 30 + (panelH - 40 - ((sx + sz) * th + sy * bh)) * 0.5 + sy * bh;
+  const proj = (x: number, y: number, z: number): [number, number] => [
+    origX + (x - z) * tw,
+    origY + (x + z) * th - y * bh,
+  ];
+
+  for (const pl of placements) {
+    const col = getModuleWireColor(pl.module);
+    const [x0, y0, z0] = pl.from;
+    const x1 = pl.to[0] + 1;
+    const y1 = pl.to[1] + 1;
+    const z1 = pl.to[2] + 1;
+    const b00 = proj(x0, y0, z0);
+    const b10 = proj(x1, y0, z0);
+    const b11 = proj(x1, y0, z1);
+    const b01 = proj(x0, y0, z1);
+    const t00 = proj(x0, y1, z0);
+    const t10 = proj(x1, y1, z0);
+    const t11 = proj(x1, y1, z1);
+    const t01 = proj(x0, y1, z1);
+    const edges: [[number, number], [number, number]][] = [
+      [b00, b10], [b10, b11], [b11, b01], [b01, b00],
+      [t00, t10], [t10, t11], [t11, t01], [t01, t00],
+      [b00, t00], [b10, t10], [b11, t11], [b01, t01],
+    ];
+    for (const [pA, pB] of edges) {
+      isoPanel.drawLine(pA[0], pA[1], pB[0], pB[1], col);
+    }
+  }
+  isoPanel.drawRectOutline(0, 0, panelW, panelH, [45, 58, 82, 255]);
+  isoPanel.drawText(8, 7, 'ISO SE 3D MASSING', [215, 228, 248, 255], 1);
+  sheet.blit(isoPanel, 646, 52);
+
+  return sheet.toPng();
+}
+
+/**
+ * Crops a tight [from..to] sub-region out of a SparseChunkGrid and renders full-detail 6-panel PNG inspection.
+ */
+export function renderFocusRegionPng(
+  world: SparseChunkGrid,
+  from: Vec3,
+  to: Vec3,
+  options: RenderOptions = {}
+): Uint8Array {
+  const x0 = Math.max(0, Math.min(from[0], to[0]));
+  const y0 = Math.max(0, Math.min(from[1], to[1]));
+  const z0 = Math.max(0, Math.min(from[2], to[2]));
+  const x1 = Math.min(world.size[0] - 1, Math.max(from[0], to[0]));
+  const y1 = Math.min(world.size[1] - 1, Math.max(from[1], to[1]));
+  const z1 = Math.min(world.size[2] - 1, Math.max(from[2], to[2]));
+
+  const subGrid = world.extractSubGrid([x0, y0, z0], [x1, y1, z1]);
+  const shiftedIssues = (options.issues ?? [])
+    .filter((iss) => {
+      if (!iss.pos) return false;
+      const [ix, iy, iz] = iss.pos;
+      return ix >= x0 && ix <= x1 && iy >= y0 && iy <= y1 && iz >= z0 && iz <= z1;
+    })
+    .map((iss) => ({
+      ...iss,
+      pos: [iss.pos[0] - x0, iss.pos[1] - y0, iss.pos[2] - z0] as Vec3,
+    }));
+
+  return renderContactSheetPng(subGrid, {
+    ...options,
+    issues: shiftedIssues,
+  });
 }

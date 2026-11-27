@@ -56,8 +56,27 @@ node scripts/mcbuild.mjs materials <file.mcbuild.json|.litematic|.schem|.nbt> [-
 node scripts/mcbuild.mjs import <file.litematic|.schem|.nbt> [-o out.mcbuild.json]
 node scripts/mcbuild.mjs export <file.mcbuild.json> -o <out.litematic|out.schem|out.nbt> [--mc-version 1.21.4]
 node scripts/mcbuild.mjs blocks <search-query>
-node scripts/mcbuild.mjs view [file.mcbuild.json|.litematic|.schem|.nbt] [--port 4173]
-node scripts/mcbuild.mjs launcher <file.mcbuild.json|.litematic|.schem|.nbt>
+node scripts/mcbuild.mjs view [file.mcbuild.json|.mcassembly.json|.litematic|.schem|.nbt] [--port 4173]
+node scripts/mcbuild.mjs launcher <file.mcbuild.json|.mcassembly.json|.litematic|.schem|.nbt>
+```
+
+---
+
+## Mega-Scale Modular Builds (`/mcbuild-large`)
+
+Need a **300–500+ block castle, palace, citadel, or city complex** (up to `1024 × 384 × 1024`)? Use the dedicated **`/mcbuild-large`** modular assembly format (`.mcassembly.json` + reusable `modules/*.mcbuild.json` components), compiled directly in a sparse `16×16×16` chunk grid with cross-module socket & seam QA:
+
+- **No context rot:** Masterplan defines global palettes, site terrain (`sitePasses`), placements (`rotate`, `mirror`, `repeat`), and flush `sockets` (`connections`), while each unique wing is crafted cleanly as its own module.
+- **Native multi-region `.litematic` export:** Every building wing exports as its own tightly bounded Litematica sub-region — zero empty courtyard air bloat.
+- **3D Studio Mega-Build Viewer:** Switch wings with **Focus Wing**, jump straight into interiors with **Walk Here**, and auto-reload whenever either the assembly or any `modules/*.mcbuild.json` file updates.
+- **Showcase Sample:** See [grand-citadel.mcassembly.json](public/samples/grand-citadel/grand-citadel.mcassembly.json) (`320 × 84 × 320` fortified medieval citadel with outer moat, bridge, courtyard fountain, curtain walls, 4 bastions, twin gatehouse, and 3-story royal keep).
+
+```bash
+node scripts/mcbuild.mjs init-assembly <project-dir> --size 320x84x320 --name "Grand Citadel"
+node scripts/mcbuild.mjs check <file.mcassembly.json>
+node scripts/mcbuild.mjs render <file.mcassembly.json> --wireframe -o wireframe.png
+node scripts/mcbuild.mjs render <file.mcassembly.json> --focus <placementId> -o focus.png
+node scripts/mcbuild.mjs export <file.mcassembly.json> -o <out.litematic|out.schem>
 ```
 
 ---

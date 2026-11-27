@@ -5,12 +5,13 @@ import type {
   LintIssue,
   ResolvedZone,
   Vec3,
+  VoxelVolume,
 } from '../types.ts';
 import type { BlockRegistry } from '../registry/block-registry.ts';
 import { sortProperties } from '../registry/block-registry.ts';
 import { SeededRng, hashCoords } from '../rng.ts';
 import type { ComponentDef } from '../schema.ts';
-import { VoxelGrid, isAirName } from '../voxel-grid.ts';
+import { isAirName } from '../voxel-grid.ts';
 
 export interface ProtectedAirEntry {
   label: string;
@@ -74,7 +75,7 @@ export class CompileContext {
   }
 
   registerClearance(
-    grid: VoxelGrid,
+    grid: VoxelVolume,
     x: number,
     y: number,
     z: number,
@@ -139,7 +140,7 @@ export class CompileContext {
   }
 
   private checkClearanceCollision(
-    grid: VoxelGrid,
+    grid: VoxelVolume,
     ix: number,
     iy: number,
     iz: number,
@@ -169,7 +170,7 @@ export class CompileContext {
   }
 
   placeSpec(
-    grid: VoxelGrid,
+    grid: VoxelVolume,
     x: number,
     y: number,
     z: number,
@@ -227,7 +228,7 @@ export class CompileContext {
   }
 
   placeState(
-    grid: VoxelGrid,
+    grid: VoxelVolume,
     x: number,
     y: number,
     z: number,

@@ -1,15 +1,16 @@
 import {
   BlockPos,
   BlockState as DeepslateBlockState,
-  NbtCompound,
+  type NbtCompound,
   NbtString,
-  Structure,
+  type StructureProvider,
   StructureRenderer,
   type Resources,
 } from 'deepslate';
 import { mat4, vec3, vec4 } from 'gl-matrix';
-import type { CanonicalBlockState, Vec3 } from '../../core/types.ts';
-import { VoxelGrid, isAirName } from '../../core/voxel-grid.ts';
+import type { CanonicalBlockState, Vec3, VoxelVolume } from '../../core/types.ts';
+import { isFullSolidCube } from '../../core/compiler/auto-state.ts';
+import { isAirName } from '../../core/voxel-grid.ts';
 
 export type CameraMode = 'orbit' | 'fly' | 'walk';
 export type CameraPreset = 'iso' | 'north' | 'south' | 'east' | 'west' | 'top';
@@ -19,12 +20,132 @@ export interface RaycastHit {
   state: CanonicalBlockState;
 }
 
+class SurfaceCulledStructureProvider implements StructureProvider {
+  private readonly volume: VoxelVolume;
+  private readonly dsPalette: DeepslateBlockState[];
+  private readonly minY: number;
+  private readonly maxY: number;
+  private readonly box: { minX: number; minY: number; minZ: number; maxX: number; maxY: number; maxZ: number } | null;
+
+  constructor(
+    volume: VoxelVolume,
+    dsPalette: DeepslateBlockState[],
+    minY: number,
+    maxY: number,
+    visibleBox: { from: Vec3; to: Vec3 } | null
+  ) {
+    this.volume = volume;
+    this.dsPalette = dsPalette;
+    this.minY = minY;
+    this.maxY = maxY;
+    this.box = visibleBox
+      ? {
+          minX: Math.min(visibleBox.from[0], visibleBox.to[0]),
+          minY: Math.min(visibleBox.from[1], visibleBox.to[1]),
+          minZ: Math.min(visibleBox.from[2], visibleBox.to[2]),
+          maxX: Math.max(visibleBox.from[0], visibleBox.to[0]),
+          maxY: Math.max(visibleBox.from[1], visibleBox.to[1]),
+          maxZ: Math.max(visibleBox.from[2], visibleBox.to[2]),
+        }
+      : null;
+  }
+
+  getSize(): BlockPos {
+    const [sx, sy, sz] = this.volume.size;
+    return [sx, sy, sz];
+  }
+
+  private inVisibleRange(x: number, y: number, z: number): boolean {
+    if (y < this.minY || y > this.maxY) return false;
+    if (!this.box) return true;
+    return (
+      x >= this.box.minX &&
+      x <= this.box.maxX &&
+      y >= this.box.minY &&
+      y <= this.box.maxY &&
+      z >= this.box.minZ &&
+      z <= this.box.maxZ
+    );
+  }
+
+  getBlock(pos: BlockPos): { pos: BlockPos; state: DeepslateBlockState; nbt?: NbtCompound } | null {
+    const [x, y, z] = pos;
+    if (!this.volume.inBounds(x, y, z) || !this.inVisibleRange(x, y, z)) return null;
+    const pIdx = this.volume.getPaletteIndex(x, y, z);
+    if (pIdx === 0) return null;
+    const st = this.volume.palette[pIdx];
+    if (!st || isAirName(st.name)) return null;
+    return { pos, state: this.dsPalette[pIdx] };
+  }
+
+  getBlocks(): { pos: BlockPos; state: DeepslateBlockState; nbt?: NbtCompound }[] {
+    const opaqueMask = this.volume.palette.map(
+      (st) =>
+        isFullSolidCube(st) &&
+        st.name !== 'minecraft:glass' &&
+        st.name !== 'minecraft:tinted_glass' &&
+        !st.name.endsWith('_stained_glass') &&
+        !st.name.endsWith('_leaves') &&
+        st.name !== 'minecraft:ice'
+    );
+
+    const isOpaqueActive = (x: number, y: number, z: number): boolean => {
+      if (!this.volume.inBounds(x, y, z) || !this.inVisibleRange(x, y, z)) return false;
+      return opaqueMask[this.volume.getPaletteIndex(x, y, z)];
+    };
+
+    const blocks: { pos: BlockPos; state: DeepslateBlockState; nbt?: NbtCompound }[] = [];
+    const collect = (x: number, y: number, z: number, _st: CanonicalBlockState, _idx: number) => {
+      if (!this.inVisibleRange(x, y, z)) return;
+      const pIdx = this.volume.getPaletteIndex(x, y, z);
+      if (pIdx === 0) return;
+      if (
+        opaqueMask[pIdx] &&
+        isOpaqueActive(x + 1, y, z) &&
+        isOpaqueActive(x - 1, y, z) &&
+        isOpaqueActive(x, y + 1, z) &&
+        isOpaqueActive(x, y - 1, z) &&
+        isOpaqueActive(x, y, z + 1) &&
+        isOpaqueActive(x, y, z - 1)
+      ) {
+        return;
+      }
+      const te = this.volume.getTileEntity(x, y, z);
+      const nbt = te ? new NbtString(te.id) : undefined;
+      void nbt;
+      blocks.push({
+        pos: BlockPos.create(x, y, z),
+        state: this.dsPalette[pIdx],
+      });
+    };
+
+    const maybeBoxIter = this.volume as VoxelVolume & {
+      forEachNonAirInBox?: (
+        min: Vec3,
+        max: Vec3,
+        cb: (x: number, y: number, z: number, st: CanonicalBlockState, idx: number) => void
+      ) => void;
+    };
+    if (this.box && typeof maybeBoxIter.forEachNonAirInBox === 'function') {
+      maybeBoxIter.forEachNonAirInBox(
+        [this.box.minX, Math.max(this.box.minY, this.minY), this.box.minZ],
+        [this.box.maxX, Math.min(this.box.maxY, this.maxY), this.box.maxZ],
+        collect
+      );
+    } else {
+      this.volume.forEachNonAir(collect);
+    }
+    return blocks;
+  }
+}
+
 export class ViewportController {
   private readonly canvas: HTMLCanvasElement;
   private readonly gl: WebGLRenderingContext;
   private readonly renderer: StructureRenderer;
-  private grid: VoxelGrid | null = null;
-  private yRange: [number, number] = [0, 255];
+  private grid: VoxelVolume | null = null;
+  private yRange: [number, number] = [0, 384];
+  private visibleBox: { from: Vec3; to: Vec3 } | null = null;
   private showGrid = true;
   private cameraMode: CameraMode = 'orbit';
 
@@ -70,10 +191,19 @@ export class ViewportController {
       throw new Error('WebGL context could not be initialized');
     }
     this.gl = gl;
-    this.renderer = new StructureRenderer(gl, new Structure([1, 1, 1]), resources, {
-      chunkSize: 16,
-      useInvisibleBlockBuffer: false,
-    });
+    this.renderer = new StructureRenderer(
+      gl,
+      {
+        getSize: () => [1, 1, 1],
+        getBlocks: () => [],
+        getBlock: () => null,
+      },
+      resources,
+      {
+        chunkSize: 16,
+        useInvisibleBlockBuffer: false,
+      }
+    );
     // Prevent dark mipmap halos around alpha-cutout flowers, grass, sugar_cane, and panes
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
 
@@ -97,7 +227,7 @@ export class ViewportController {
     this.dirtyRender = true;
   }
 
-  setGrid(grid: VoxelGrid, yRange?: [number, number], autoFrame = false): void {
+  setGrid(grid: VoxelVolume, yRange?: [number, number], autoFrame = false): void {
     this.grid = grid;
     if (yRange) {
       this.yRange = yRange;
@@ -108,6 +238,72 @@ export class ViewportController {
     if (autoFrame) {
       this.snapCamera('iso');
     }
+  }
+
+  setVisibleBox(box: { from: Vec3; to: Vec3 } | null): void {
+    this.visibleBox = box;
+    this.rebuildStructure();
+  }
+
+  focusBox(from: Vec3, to: Vec3, enterWalk = false): void {
+    if (!this.grid) return;
+    const minX = Math.min(from[0], to[0]);
+    const minY = Math.min(from[1], to[1]);
+    const minZ = Math.min(from[2], to[2]);
+    const maxX = Math.max(from[0], to[0]);
+    const maxY = Math.max(from[1], to[1]);
+    const maxZ = Math.max(from[2], to[2]);
+    const cx = (minX + maxX + 1) * 0.5;
+    const cz = (minZ + maxZ + 1) * 0.5;
+
+    if (enterWalk) {
+      // Search inside [from..to] for lowest door first, else spawn near south/front opening
+      let spawnDoor: { x: number; y: number; z: number; facing: string } | null = null;
+      for (let y = minY; y <= maxY && !spawnDoor; y++) {
+        for (let z = minZ; z <= maxZ && !spawnDoor; z++) {
+          for (let x = minX; x <= maxX && !spawnDoor; x++) {
+            const st = this.grid.get(x, y, z);
+            if (st.name.endsWith('_door') && st.properties.half === 'lower') {
+              spawnDoor = { x, y, z, facing: st.properties.facing ?? 'south' };
+            }
+          }
+        }
+      }
+      this.cameraMode = 'walk';
+      if (spawnDoor) {
+        const fx = spawnDoor.facing === 'east' ? 1 : spawnDoor.facing === 'west' ? -1 : 0;
+        const fz = spawnDoor.facing === 'south' ? 1 : spawnDoor.facing === 'north' ? -1 : 0;
+        const px = spawnDoor.x + 0.5 + fx * 2.5;
+        const pz = spawnDoor.z + 0.5 + fz * 2.5;
+        const feetY = Math.max(spawnDoor.y, this.findGroundTopAt(px, spawnDoor.y + 1.5, pz));
+        vec3.set(this.flyPos, px, feetY + 1.62, pz);
+        this.flyYaw = Math.atan2(-fx, -fz);
+        this.flyPitch = 0.04;
+      } else {
+        const pz = maxZ + 2.5;
+        const feetY = Math.max(minY, this.findGroundTopAt(cx, minY + 4, pz));
+        vec3.set(this.flyPos, cx, feetY + 1.62, pz);
+        this.flyYaw = Math.PI;
+        this.flyPitch = 0.04;
+      }
+      this.walkVelY = 0;
+      this.walkGrounded = true;
+      this.dirtyRender = true;
+      return;
+    }
+
+    vec3.set(this.target, cx, minY + (maxY - minY) * 0.42, cz);
+    const span = Math.max(maxX - minX + 1, maxY - minY + 1, maxZ - minZ + 1, 8);
+    this.distance = span * 1.45;
+    if (this.cameraMode === 'fly') {
+      const eye = this.getOrbitEye();
+      vec3.copy(this.flyPos, eye);
+      const dir = vec3.sub(vec3.create(), this.target, eye);
+      vec3.normalize(dir, dir);
+      this.flyPitch = Math.asin(Math.max(-0.99, Math.min(0.99, dir[1])));
+      this.flyYaw = Math.atan2(dir[0], dir[2]);
+    }
+    this.dirtyRender = true;
   }
 
   setYRange(minY: number, maxY: number): void {
@@ -299,9 +495,18 @@ export class ViewportController {
 
   snapCamera(preset: CameraPreset): void {
     if (!this.grid) return;
-    const [sx, sy, sz] = this.grid.size;
-    vec3.set(this.target, sx / 2, sy * 0.42, sz / 2);
-    const radius = Math.max(sx, sy, sz, 6);
+    const maybeBounds = (
+      this.grid as VoxelVolume & { getNonAirBounds?: () => { min: Vec3; max: Vec3 } | null }
+    ).getNonAirBounds?.();
+    const min = maybeBounds ? maybeBounds.min : ([0, 0, 0] as Vec3);
+    const max = maybeBounds
+      ? maybeBounds.max
+      : ([this.grid.size[0] - 1, this.grid.size[1] - 1, this.grid.size[2] - 1] as Vec3);
+    const spanX = Math.max(1, max[0] - min[0] + 1);
+    const spanY = Math.max(1, max[1] - min[1] + 1);
+    const spanZ = Math.max(1, max[2] - min[2] + 1);
+    vec3.set(this.target, (min[0] + max[0] + 1) * 0.5, min[1] + spanY * 0.42, (min[2] + max[2] + 1) * 0.5);
+    const radius = Math.max(spanX, spanY, spanZ, 6);
     this.distance = radius * 1.45;
 
     switch (preset) {
@@ -344,41 +549,21 @@ export class ViewportController {
 
   private rebuildStructure(): void {
     if (!this.grid) return;
-    const [sx, sy, sz] = this.grid.size;
+    const sy = this.grid.size[1];
     const minY = Math.max(0, this.yRange[0]);
     const maxY = Math.min(sy - 1, this.yRange[1]);
 
-    // Pre-convert palette entries once per rebuild
     const dsPalette: DeepslateBlockState[] = this.grid.palette.map(
       (st) => new DeepslateBlockState(st.name, st.properties)
     );
-    const dsBlocks: { pos: BlockPos; state: number; nbt?: NbtCompound }[] = [];
-
-    for (let y = minY; y <= maxY; y++) {
-      for (let z = 0; z < sz; z++) {
-        for (let x = 0; x < sx; x++) {
-          const idx = this.grid.index(x, y, z);
-          const pIdx = this.grid.data[idx];
-          if (pIdx === 0) continue;
-          const st = this.grid.palette[pIdx];
-          if (!st || isAirName(st.name)) continue;
-
-          let nbt: NbtCompound | undefined;
-          const te = this.grid.tileEntities.get(idx);
-          if (te) {
-            nbt = NbtCompound.create().set('id', new NbtString(te.id));
-          }
-          dsBlocks.push({
-            pos: BlockPos.create(x, y, z),
-            state: pIdx,
-            nbt,
-          });
-        }
-      }
-    }
-
-    const structure = new Structure([sx, sy, sz], dsPalette, dsBlocks);
-    this.renderer.setStructure(structure);
+    const provider = new SurfaceCulledStructureProvider(
+      this.grid,
+      dsPalette,
+      minY,
+      maxY,
+      this.visibleBox
+    );
+    this.renderer.setStructure(provider);
     this.dirtyRender = true;
   }
 
@@ -414,8 +599,10 @@ export class ViewportController {
 
   private getProjMatrix(): mat4 {
     const aspect = Math.max(0.01, this.canvas.clientWidth / Math.max(1, this.canvas.clientHeight));
+    const maxDim = this.grid ? Math.max(...this.grid.size, 32) : 100;
+    const farPlane = Math.max(700, maxDim * 3.8);
     const proj = mat4.create();
-    mat4.perspective(proj, (70 * Math.PI) / 180, aspect, 0.1, 500.0);
+    mat4.perspective(proj, (70 * Math.PI) / 180, aspect, 0.1, farPlane);
     return proj;
   }
 
@@ -456,7 +643,7 @@ export class ViewportController {
     const maxY = Math.min(sy - 1, this.yRange[1]);
 
     let tMin = 0;
-    let tMax = 450;
+    let tMax = Math.max(450, Math.max(sx, sy, sz) * 3.2);
     const boxMin = [0, minY, 0];
     const boxMax = [sx, maxY + 1, sz];
 
@@ -495,7 +682,7 @@ export class ViewportController {
     let tMaxZ =
       rd[2] >= 0 ? (vz + 1 - startPos[2]) * tDeltaZ : (startPos[2] - vz) * tDeltaZ;
 
-    const maxSteps = sx + sy + sz + 16;
+    const maxSteps = sx + sy + sz + 32;
     for (let i = 0; i < maxSteps; i++) {
       if (
         vx >= 0 &&
@@ -597,11 +784,12 @@ export class ViewportController {
 
   private onWheel = (e: WheelEvent) => {
     e.preventDefault();
+    const maxDim = this.grid ? Math.max(...this.grid.size, 32) : 64;
     if (this.cameraMode === 'orbit') {
       const factor = e.deltaY > 0 ? 1.12 : 0.89;
-      this.distance = Math.max(2, Math.min(260, this.distance * factor));
+      this.distance = Math.max(2, Math.min(Math.max(260, maxDim * 2.8), this.distance * factor));
     } else {
-      this.flySpeed = Math.max(3, Math.min(60, this.flySpeed * (e.deltaY > 0 ? 0.88 : 1.14)));
+      this.flySpeed = Math.max(3, Math.min(Math.max(60, maxDim * 0.45), this.flySpeed * (e.deltaY > 0 ? 0.88 : 1.14)));
     }
     this.dirtyRender = true;
   };

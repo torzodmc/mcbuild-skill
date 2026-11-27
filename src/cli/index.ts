@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, watch, writeFileSync, type FSWatcher } from 'node:fs';
 import { createServer, type Server, type ServerResponse } from 'node:http';
 import { spawn } from 'node:child_process';
 import { basename, dirname, extname, join, resolve, sep } from 'node:path';
@@ -8,6 +8,8 @@ import type { BuildBlueprint } from '../core/schema.ts';
 import { BlockRegistry, formatBlockState } from '../core/registry/block-registry.ts';
 import { parseBuildBlueprint } from '../core/schema.ts';
 import { compileBlueprint } from '../core/compiler/compile.ts';
+import { parseAssemblyBlueprint } from '../core/assembly/assembly-schema.ts';
+import { compileAssembly, type CompiledAssembly } from '../core/assembly/assembly-compiler.ts';
 import { lintPhysics } from '../core/linter/physics-linter.ts';
 import { lintRedstone } from '../core/linter/redstone-linter.ts';
 import { lintSpatial, lintSpatialIssues } from '../core/linter/spatial-linter.ts';
@@ -18,12 +20,15 @@ import {
   renderElevationSummary,
 } from '../core/ascii/ascii-renderer.ts';
 import {
+  renderAssemblyOverviewPng,
+  renderAssemblyWireframePng,
   renderContactSheetPng,
+  renderFocusRegionPng,
   renderViewsPng,
   type RenderViewSpec,
 } from '../core/render/iso-renderer.ts';
-import { exportLitematic, importLitematic } from '../core/schematic/litematic.ts';
-import { exportSpongeSchem, importSpongeSchem } from '../core/schematic/sponge-schem.ts';
+import { exportLitematic, exportMultiRegionLitematic, importLitematic } from '../core/schematic/litematic.ts';
+import { exportSpongeSchem, exportSparseSpongeSchem, importSpongeSchem } from '../core/schematic/sponge-schem.ts';
 import { exportVanillaStructure, importVanillaStructure } from '../core/schematic/vanilla-nbt.ts';
 import type { VoxelGrid } from '../core/voxel-grid.ts';
 
@@ -80,23 +85,135 @@ function printHelp(): void {
   console.log(`MCBuild CLI — AI Minecraft Blueprint Compiler, 3D Viewer & Exporter
 
 Usage:
-  mcbuild check <file.mcbuild.json> [--no-render] [--no-launcher] [--png out.png] [--views ...] [--no-markers]
-  mcbuild render <file.mcbuild.json> [-o out.png] [--views iso-se,iso-sw,iso-nw,top,cutaway-y4,section-z8] [--no-markers]
-  mcbuild inspect <file.mcbuild.json> [--summary] [--slice-y 0,2,5] [--slice-z N] [--elevation]
-  mcbuild validate <file.mcbuild.json>
-  mcbuild materials <file.mcbuild.json|.litematic|.schem|.nbt> [--json]
+  mcbuild check <file.mcbuild.json|.mcassembly.json> [--no-render] [--no-launcher] [--png out.png] [--wireframe] [--focus id|x0,y0,z0,x1,y1,z1]
+  mcbuild render <file.mcbuild.json|.mcassembly.json> [-o out.png] [--views ...] [--wireframe] [--focus id|x0,y0,z0,x1,y1,z1] [--no-markers]
+  mcbuild inspect <file.mcbuild.json|.mcassembly.json> [--summary] [--slice-y 0,2,5] [--slice-z N] [--elevation]
+  mcbuild validate <file.mcbuild.json|.mcassembly.json>
+  mcbuild materials <file.mcbuild.json|.mcassembly.json|.litematic|.schem|.nbt> [--json]
   mcbuild import <file.litematic|.schem|.nbt> [-o out.mcbuild.json]
+  mcbuild init-assembly <project-dir> [--size 320x120x320] [--name "Grand Citadel"]
   mcbuild blocks <search-query>
-  mcbuild export <file.mcbuild.json> -o <out.litematic|out.schem|out.nbt> [--mc-version 1.21.4]
-  mcbuild view [file.mcbuild.json|.litematic|.schem|.nbt] [--port 4173] [--no-open]
-  mcbuild launcher <file.mcbuild.json|.litematic|.schem|.nbt> [-o view_<name>.bat]
+  mcbuild export <file.mcbuild.json|.mcassembly.json> -o <out.litematic|out.schem|out.nbt> [--mc-version 1.21.4]
+  mcbuild view [file.mcbuild.json|.mcassembly.json|.litematic|.schem|.nbt] [--port 4173] [--no-open]
+  mcbuild launcher <file.mcbuild.json|.mcassembly.json|.litematic|.schem|.nbt> [-o view_<name>.bat]
 `);
 }
 
 function stripSlug(filePath: string): string {
   return basename(filePath)
     .replace(/\.mcbuild\.json$/i, '')
+    .replace(/\.mcassembly\.json$/i, '')
     .replace(/\.(json|litematic|schem|nbt)$/i, '');
+}
+
+function safeResolveUnderDir(baseDir: string, relPath: string): string {
+  const absBase = resolve(baseDir);
+  const absTarget = resolve(absBase, relPath);
+  if (absTarget !== absBase && !absTarget.startsWith(absBase + sep)) {
+    throw new Error(`Module path escapes assembly folder: ${relPath}`);
+  }
+  return absTarget;
+}
+
+function loadAndCompileAssembly(absAssemblyPath: string, registry: BlockRegistry): CompiledAssembly {
+  const baseDir = dirname(absAssemblyPath);
+  const raw = JSON.parse(readFileSync(absAssemblyPath, 'utf8'));
+  const assembly = parseAssemblyBlueprint(raw);
+  return compileAssembly(assembly, registry, (relPath) => {
+    const absMod = safeResolveUnderDir(baseDir, relPath);
+    if (!existsSync(absMod)) {
+      throw new Error(`Missing assembly module file: ${absMod}`);
+    }
+    return JSON.parse(readFileSync(absMod, 'utf8'));
+  });
+}
+
+function renderAssemblySummaryText(compiled: CompiledAssembly): string {
+  const lines: string[] = [];
+  const { assembly, stats, moduleReports, issues } = compiled;
+  lines.push(`=== Assembly Summary: ${assembly.meta.name} (${assembly.meta.mode}) ===`);
+  lines.push(
+    `World Size: ${stats.size.join('x')} | Active 16^3 Chunks: ${stats.activeChunks} | Non-air blocks: ${stats.nonAirBlocks} | Placements: ${stats.placementCount}`
+  );
+  lines.push(`Diagnostics: ${stats.errorCount} error(s), ${stats.warningCount} warning(s)`);
+
+  lines.push('Modules:');
+  for (const m of moduleReports) {
+    lines.push(
+      `  - ${m.module} (${m.size.join('x')}, x${m.instanceCount}): blocks=${m.nonAirBlocks}, reachable=${m.reachableTiles}, leaks=${m.skyLeakCount}, dark=${m.darkClustersCount}, err=${m.errorCount}, warn=${m.warningCount}`
+    );
+  }
+
+  lines.push('Top Materials:');
+  for (const m of stats.materials.slice(0, 12)) {
+    lines.push(`  - ${m.block.replace(/^minecraft:/, '')}: ${m.count}`);
+  }
+  if (stats.materials.length > 12) {
+    lines.push(`  ... +${stats.materials.length - 12} more material(s)`);
+  }
+
+  if (issues.length > 0) {
+    lines.push('Issues:');
+    for (const iss of issues.slice(0, 20)) {
+      lines.push(`  [${iss.severity.toUpperCase()}] ${iss.code} @ [${iss.pos.join(',')}]: ${iss.message}`);
+    }
+    if (issues.length > 20) {
+      lines.push(`  ... +${issues.length - 20} more issue(s)`);
+    }
+  }
+  return lines.join('\n');
+}
+
+function resolveAssemblyFocusBounds(
+  compiled: CompiledAssembly,
+  focusArg: string
+): { from: Vec3; to: Vec3; label: string } {
+  const pl = compiled.placements.find((p) => p.id === focusArg);
+  if (pl) {
+    const pad = 2;
+    return {
+      from: [
+        Math.max(0, pl.from[0] - pad),
+        Math.max(0, pl.from[1]),
+        Math.max(0, pl.from[2] - pad),
+      ],
+      to: [
+        Math.min(compiled.world.size[0] - 1, pl.to[0] + pad),
+        Math.min(compiled.world.size[1] - 1, pl.to[1] + pad),
+        Math.min(compiled.world.size[2] - 1, pl.to[2] + pad),
+      ],
+      label: `FOCUS: ${pl.id} (${pl.module})`,
+    };
+  }
+  const nums = focusArg.split(',').map((s) => parseInt(s.trim(), 10));
+  if (nums.length === 6 && nums.every((n) => !Number.isNaN(n))) {
+    return {
+      from: [nums[0], nums[1], nums[2]],
+      to: [nums[3], nums[4], nums[5]],
+      label: `FOCUS: [${nums.slice(0, 3).join(',')}]..[${nums.slice(3, 6).join(',')}]`,
+    };
+  }
+  throw new Error(
+    `Invalid --focus target "${focusArg}". Use a placement ID (${compiled.placements.map((p) => p.id).slice(0, 8).join(', ')}) or x0,y0,z0,x1,y1,z1.`
+  );
+}
+
+function collectResolvedConnectionLines(compiled: CompiledAssembly): Array<{ fromPos: Vec3; toPos: Vec3 }> {
+  const byId = new Map(compiled.placements.map((p) => [p.id, p]));
+  const lines: Array<{ fromPos: Vec3; toPos: Vec3 }> = [];
+  for (const c of compiled.assembly.connections) {
+    const resolveRef = (ref: string): Vec3 | null => {
+      const dot = ref.lastIndexOf('.');
+      if (dot <= 0) return null;
+      const pl = byId.get(ref.slice(0, dot));
+      const sk = pl?.sockets.find((s) => s.id === ref.slice(dot + 1));
+      return sk?.worldPos ?? null;
+    };
+    const pA = resolveRef(c.from);
+    const pB = resolveRef(c.to);
+    if (pA && pB) lines.push({ fromPos: pA, toPos: pB });
+  }
+  return lines;
 }
 
 function createLauncherFile(
@@ -203,10 +320,11 @@ function getArgValue(args: string[], flag: string): string | undefined {
   return undefined;
 }
 
-type AutoloadKind = 'json' | 'litematic' | 'schem' | 'nbt';
+type AutoloadKind = 'json' | 'assembly' | 'litematic' | 'schem' | 'nbt';
 
 function detectKind(filePath: string): AutoloadKind | null {
   const lower = filePath.toLowerCase();
+  if (lower.endsWith('.mcassembly.json')) return 'assembly';
   if (lower.endsWith('.json')) return 'json';
   if (lower.endsWith('.litematic')) return 'litematic';
   if (lower.endsWith('.schem')) return 'schem';
@@ -311,7 +429,7 @@ async function runViewCommand(args: string[], engineRoot: string): Promise<void>
     buildKind = detectKind(absBuildFile);
     if (!buildKind) {
       throw new Error(
-        `Unsupported file extension for "${fileArg}". Expected .mcbuild.json, .litematic, .schem, or .nbt.`
+        `Unsupported file extension for "${fileArg}". Expected .mcbuild.json, .mcassembly.json, .litematic, .schem, or .nbt.`
       );
     }
   }
@@ -320,7 +438,7 @@ async function runViewCommand(args: string[], engineRoot: string): Promise<void>
   const startPort = portArg ? Math.max(1024, parseInt(portArg, 10) || 4173) : 4173;
   const noOpen = args.includes('--no-open');
   const sseClients = new Set<ServerResponse>();
-  let watcher: FSWatcher | null = null;
+  const watchers: FSWatcher[] = [];
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
   const broadcastReload = () => {
@@ -339,12 +457,33 @@ async function runViewCommand(args: string[], engineRoot: string): Promise<void>
 
   if (absBuildFile) {
     const targetName = basename(absBuildFile);
+    const baseDir = dirname(absBuildFile);
     try {
-      watcher = watch(dirname(absBuildFile), (_eventType, changedName) => {
-        if (changedName && changedName.toString() !== targetName) return;
-        if (debounceTimer) clearTimeout(debounceTimer);
-        debounceTimer = setTimeout(broadcastReload, 180);
-      });
+      watchers.push(
+        watch(baseDir, (_eventType, changedName) => {
+          const fname = changedName?.toString() ?? '';
+          if (buildKind === 'assembly') {
+            if (fname && !fname.toLowerCase().endsWith('.json')) return;
+          } else if (fname && fname !== targetName) {
+            return;
+          }
+          if (debounceTimer) clearTimeout(debounceTimer);
+          debounceTimer = setTimeout(broadcastReload, 180);
+        })
+      );
+      if (buildKind === 'assembly') {
+        const modulesDir = join(baseDir, 'modules');
+        if (existsSync(modulesDir)) {
+          watchers.push(
+            watch(modulesDir, (_eventType, changedName) => {
+              const fname = changedName?.toString() ?? '';
+              if (fname && !fname.toLowerCase().endsWith('.json')) return;
+              if (debounceTimer) clearTimeout(debounceTimer);
+              debounceTimer = setTimeout(broadcastReload, 200);
+            })
+          );
+        }
+      }
     } catch {
       // Ignore fs.watch failure on unsupported virtual filesystems
     }
@@ -379,6 +518,32 @@ async function runViewCommand(args: string[], engineRoot: string): Promise<void>
       return;
     }
 
+    if (reqUrl.pathname === '/__mcbuild_assembly_module') {
+      const rel = reqUrl.searchParams.get('path') ?? '';
+      if (!absBuildFile || buildKind !== 'assembly' || !rel) {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Not Found');
+        return;
+      }
+      try {
+        const absMod = safeResolveUnderDir(dirname(absBuildFile), rel);
+        if (!existsSync(absMod)) {
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Module not found');
+          return;
+        }
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        res.end(readFileSync(absMod));
+      } catch (err) {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end(err instanceof Error ? err.message : 'Forbidden');
+      }
+      return;
+    }
+
     if (reqUrl.pathname === '/__mcbuild_autoload_meta') {
       res.writeHead(200, {
         'Content-Type': 'application/json; charset=utf-8',
@@ -403,7 +568,9 @@ async function runViewCommand(args: string[], engineRoot: string): Promise<void>
       const data = readFileSync(absBuildFile);
       res.writeHead(200, {
         'Content-Type':
-          buildKind === 'json' ? 'application/json; charset=utf-8' : 'application/octet-stream',
+          buildKind === 'json' || buildKind === 'assembly'
+            ? 'application/json; charset=utf-8'
+            : 'application/octet-stream',
         'Cache-Control': 'no-store',
       });
       res.end(data);
@@ -456,7 +623,9 @@ async function runViewCommand(args: string[], engineRoot: string): Promise<void>
   const shutdown = () => {
     if (debounceTimer) clearTimeout(debounceTimer);
     clearInterval(keepaliveTimer);
-    watcher?.close();
+    for (const w of watchers) {
+      w.close();
+    }
     for (const client of sseClients) {
       try {
         client.end();
@@ -503,6 +672,17 @@ function runLauncherCommand(args: string[], engineRoot: string, registry: BlockR
         `Cannot generate launcher: ${compiled.stats.errorCount} error(s) found in ${absBuild}. Fix errors first.`
       );
     }
+  } else if (kind === 'assembly') {
+    const compiled = loadAndCompileAssembly(absBuild, registry);
+    displayTitle = compiled.assembly.meta.name;
+    if (compiled.stats.errorCount > 0) {
+      for (const iss of compiled.issues.filter((i) => i.severity === 'error').slice(0, 10)) {
+        console.error(`[ERROR] ${iss.code} @ [${iss.pos.join(',')}]: ${iss.message}`);
+      }
+      throw new Error(
+        `Cannot generate launcher: ${compiled.stats.errorCount} error(s) found in ${absBuild}. Fix errors first.`
+      );
+    }
   }
 
   const outArg = getArgValue(args, '-o') ?? getArgValue(args, '--out');
@@ -538,6 +718,58 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (cmd === 'init-assembly') {
+    const dirArg = args[1];
+    if (!dirArg) {
+      console.error('Usage: mcbuild init-assembly <project-dir> [--size 320x120x320] [--name "Grand Citadel"]');
+      process.exit(1);
+    }
+    const absDir = resolve(process.cwd(), dirArg);
+    const slug = basename(absDir)
+      .toLowerCase()
+      .replace(/[^a-z0-9-_]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'mega-build';
+    const sizeArg = getArgValue(args, '--size') ?? '320x120x320';
+    const dims = sizeArg.split('x').map((s) => Math.max(16, parseInt(s.trim(), 10) || 120));
+    const size: Vec3 = [dims[0] ?? 320, dims[1] ?? 120, dims[2] ?? 320];
+    const projectName = getArgValue(args, '--name') ?? `Mega Project (${slug})`;
+
+    mkdirSync(join(absDir, 'modules'), { recursive: true });
+    const manifestPath = join(absDir, `${slug}.mcassembly.json`);
+    const starter = {
+      version: '1.0',
+      meta: {
+        name: projectName,
+        author: 'MCBuild Architect',
+        description: 'Multi-module large-scale Minecraft assembly.',
+        style: 'medieval_gothic',
+        mode: 'aesthetic',
+        size,
+        front: 'south',
+        mcDataVersion: 4189,
+      },
+      vars: { groundY: 0 },
+      palettes: {
+        $wall_stone: [
+          { block: 'stone_bricks', weight: 65 },
+          { block: 'cracked_stone_bricks', weight: 20 },
+          { block: 'mossy_stone_bricks', weight: 15 },
+        ],
+        $roof: 'deepslate_tile_stairs',
+        $timber: 'stripped_spruce_log',
+      },
+      sitePasses: [],
+      modules: {},
+      placements: [
+        { id: 'placeholder_core', module: 'main_keep', at: [Math.floor(size[0] / 2) - 16, 1, Math.floor(size[2] / 2) - 16] },
+      ],
+      connections: [],
+    };
+    writeFileSync(manifestPath, JSON.stringify(starter, null, 2), 'utf8');
+    console.log(`Initialized mega-assembly workspace -> ${manifestPath}`);
+    return;
+  }
+
   if (cmd === 'blocks') {
     const query = args[1] ?? '';
     const hits = registry.searchBlocks(query, 35);
@@ -559,34 +791,44 @@ async function main(): Promise<void> {
     }
     const absFile = resolve(process.cwd(), fileArg);
     const kind = detectKind(absFile);
-    let grid: VoxelGrid;
+    let bom: ReturnType<VoxelGrid['computeBillOfMaterials']>;
+    let totalBlocks: number;
     let buildName = basename(absFile);
-    if (kind === 'json') {
+    if (kind === 'assembly') {
+      const compiled = loadAndCompileAssembly(absFile, registry);
+      bom = compiled.stats.materials;
+      totalBlocks = compiled.stats.nonAirBlocks;
+      buildName = compiled.assembly.meta.name;
+    } else if (kind === 'json') {
       const bp = parseBuildBlueprint(JSON.parse(readFileSync(absFile, 'utf8')));
-      grid = compileBlueprint(bp, registry).grid;
+      const g = compileBlueprint(bp, registry).grid;
+      bom = g.computeBillOfMaterials();
+      totalBlocks = g.countNonAir();
       buildName = bp.meta.name;
     } else if (kind === 'litematic') {
       const imp = importLitematic(readFileSync(absFile), registry);
-      grid = imp.grid;
+      bom = imp.grid.computeBillOfMaterials();
+      totalBlocks = imp.grid.countNonAir();
       buildName = imp.meta.name || buildName;
     } else if (kind === 'schem') {
       const imp = importSpongeSchem(readFileSync(absFile), registry);
-      grid = imp.grid;
+      bom = imp.grid.computeBillOfMaterials();
+      totalBlocks = imp.grid.countNonAir();
       buildName = imp.meta.name || buildName;
     } else if (kind === 'nbt') {
       const imp = importVanillaStructure(readFileSync(absFile), registry);
-      grid = imp.grid;
+      bom = imp.grid.computeBillOfMaterials();
+      totalBlocks = imp.grid.countNonAir();
       buildName = imp.meta.name || buildName;
     } else {
       throw new Error(`Unsupported file "${fileArg}"`);
     }
 
-    const bom = grid.computeBillOfMaterials();
     if (args.includes('--json')) {
-      console.log(JSON.stringify({ name: buildName, totalBlocks: grid.countNonAir(), materials: bom }, null, 2));
+      console.log(JSON.stringify({ name: buildName, totalBlocks, materials: bom }, null, 2));
       return;
     }
-    console.log(`Survival Bill of Materials: ${buildName} (${grid.countNonAir()} blocks)`);
+    console.log(`Survival Bill of Materials: ${buildName} (${totalBlocks} blocks)`);
     for (const item of bom) {
       const stacks = Math.floor(item.count / 64);
       const rem = item.count % 64;
@@ -655,17 +897,81 @@ async function main(): Promise<void> {
   if (cmd === 'render' || cmd === 'check') {
     const fileArg = args[1];
     if (!fileArg) {
-      console.error(`Usage: mcbuild ${cmd} <file.mcbuild.json>`);
+      console.error(`Usage: mcbuild ${cmd} <file.mcbuild.json|.mcassembly.json>`);
       process.exit(1);
     }
     const absBuild = resolve(process.cwd(), fileArg);
+    const kind = detectKind(absBuild);
+    const slug = stripSlug(absBuild);
+    const noMarkers = args.includes('--no-markers');
+
+    if (kind === 'assembly') {
+      const compiled = loadAndCompileAssembly(absBuild, registry);
+      const wireframe = args.includes('--wireframe');
+      const focusArg = getArgValue(args, '--focus');
+
+      if (cmd === 'check') {
+        console.log(renderAssemblySummaryText(compiled));
+      } else {
+        console.log(
+          `Rendered ${compiled.assembly.meta.name}: ${compiled.stats.nonAirBlocks} blocks | ${compiled.stats.placementCount} placements | ${compiled.stats.errorCount} error(s), ${compiled.stats.warningCount} warning(s)`
+        );
+      }
+
+      const skipRender = cmd === 'check' && args.includes('--no-render');
+      if (!skipRender) {
+        const outPngArg =
+          cmd === 'render'
+            ? getArgValue(args, '-o') ?? getArgValue(args, '--out')
+            : getArgValue(args, '--png');
+        const absPng = outPngArg
+          ? resolve(process.cwd(), outPngArg)
+          : join(dirname(absBuild), `${slug}_preview.png`);
+
+        let pngBytes: Uint8Array;
+        if (wireframe) {
+          pngBytes = renderAssemblyWireframePng(
+            compiled.world.size,
+            compiled.placements,
+            collectResolvedConnectionLines(compiled),
+            { buildName: compiled.assembly.meta.name }
+          );
+        } else if (focusArg) {
+          const focus = resolveAssemblyFocusBounds(compiled, focusArg);
+          pngBytes = renderFocusRegionPng(compiled.world, focus.from, focus.to, {
+            buildName: focus.label,
+            issues: compiled.issues,
+            showMarkers: !noMarkers,
+          });
+        } else {
+          pngBytes = renderAssemblyOverviewPng(compiled.world, compiled.placements, {
+            buildName: compiled.assembly.meta.name,
+            issues: compiled.issues,
+            showMarkers: !noMarkers,
+          });
+        }
+        writeFileSync(absPng, pngBytes);
+        console.log(`Rendered PNG preview -> ${absPng}`);
+      }
+
+      if (cmd === 'check') {
+        if (compiled.stats.errorCount === 0 && !args.includes('--no-launcher')) {
+          const absBat = join(dirname(absBuild), `view_${slug}.bat`);
+          createLauncherFile(absBuild, compiled.assembly.meta.name, absBat, engineRoot);
+          console.log(`Updated launcher -> ${absBat}`);
+        }
+        if (compiled.stats.errorCount > 0) {
+          process.exit(1);
+        }
+      }
+      return;
+    }
+
     const rawJson = JSON.parse(readFileSync(absBuild, 'utf8'));
     const bp = parseBuildBlueprint(rawJson);
     const compiled = compileBlueprint(bp, registry, runAllLinters);
     const spatial = lintSpatial(compiled.grid, registry, bp, compiled.zones);
-    const noMarkers = args.includes('--no-markers');
     const viewsArg = getArgValue(args, '--views');
-    const slug = stripSlug(absBuild);
 
     if (cmd === 'check') {
       console.log(renderBuildSummary(compiled, spatial));
@@ -722,10 +1028,17 @@ async function main(): Promise<void> {
   if (cmd === 'validate' || cmd === 'inspect') {
     const fileArg = args[1];
     if (!fileArg) {
-      console.error('Error: missing path to .mcbuild.json');
+      console.error('Error: missing path to .mcbuild.json or .mcassembly.json');
       process.exit(1);
     }
-    const rawJson = JSON.parse(readFileSync(resolve(process.cwd(), fileArg), 'utf8'));
+    const absFile = resolve(process.cwd(), fileArg);
+    if (detectKind(absFile) === 'assembly') {
+      const compiled = loadAndCompileAssembly(absFile, registry);
+      console.log(renderAssemblySummaryText(compiled));
+      if (compiled.stats.errorCount > 0) process.exit(1);
+      return;
+    }
+    const rawJson = JSON.parse(readFileSync(absFile, 'utf8'));
     const bp = parseBuildBlueprint(rawJson);
     const compiled = compileBlueprint(bp, registry, runAllLinters);
     const spatial = lintSpatial(compiled.grid, registry, bp, compiled.zones);
@@ -803,11 +1116,42 @@ async function main(): Promise<void> {
     const outArg = getArgValue(args, '-o') ?? getArgValue(args, '--out');
     const mcVer = getArgValue(args, '--mc-version') ?? '1.21.4';
     if (!fileArg || !outArg) {
-      console.error('Usage: mcbuild export <file.mcbuild.json> -o <out.litematic|out.schem|out.nbt>');
+      console.error('Usage: mcbuild export <file.mcbuild.json|.mcassembly.json> -o <out.litematic|out.schem|out.nbt>');
       process.exit(1);
     }
 
-    const rawJson = JSON.parse(readFileSync(resolve(process.cwd(), fileArg), 'utf8'));
+    const absFile = resolve(process.cwd(), fileArg);
+    const ext = extname(outArg).toLowerCase();
+    const absOut = resolve(process.cwd(), outArg);
+
+    if (detectKind(absFile) === 'assembly') {
+      const compiled = loadAndCompileAssembly(absFile, registry);
+      const meta: SchematicMeta = {
+        name: compiled.assembly.meta.name,
+        author: compiled.assembly.meta.author,
+        description: compiled.assembly.meta.description,
+        mcDataVersion: MC_DATA_VERSIONS[mcVer] ?? compiled.assembly.meta.mcDataVersion ?? 4189,
+      };
+      let bytes: Uint8Array;
+      if (ext === '.litematic') {
+        bytes = exportMultiRegionLitematic(compiled.world, compiled.placements, meta);
+      } else if (ext === '.schem') {
+        bytes = exportSparseSpongeSchem(compiled.world, meta);
+      } else if (ext === '.nbt') {
+        console.error('Vanilla .nbt Structure Blocks cap at 48x48x48. Use .litematic (multi-region) or .schem for large assemblies.');
+        process.exit(1);
+      } else {
+        console.error(`Unsupported export extension "${ext}". Use .litematic or .schem`);
+        process.exit(1);
+      }
+      writeFileSync(absOut, bytes);
+      console.log(
+        `Exported multi-region ${ext} (${bytes.byteLength} bytes, ${compiled.stats.nonAirBlocks} blocks, DataVersion=${meta.mcDataVersion}) -> ${absOut}`
+      );
+      return;
+    }
+
+    const rawJson = JSON.parse(readFileSync(absFile, 'utf8'));
     const bp = parseBuildBlueprint(rawJson);
     const compiled = compileBlueprint(bp, registry, runAllLinters);
     const meta: SchematicMeta = {
@@ -817,7 +1161,6 @@ async function main(): Promise<void> {
       mcDataVersion: MC_DATA_VERSIONS[mcVer] ?? bp.meta.mcDataVersion ?? 4189,
     };
 
-    const ext = extname(outArg).toLowerCase();
     let bytes: Uint8Array;
     if (ext === '.litematic') {
       bytes = exportLitematic(compiled.grid, meta);
@@ -830,7 +1173,6 @@ async function main(): Promise<void> {
       process.exit(1);
     }
 
-    const absOut = resolve(process.cwd(), outArg);
     writeFileSync(absOut, bytes);
     console.log(
       `Exported ${ext} (${bytes.byteLength} bytes, ${compiled.stats.nonAirBlocks} blocks, DataVersion=${meta.mcDataVersion}) -> ${absOut}`

@@ -1,0 +1,208 @@
+{
+  "version": "1.1",
+  "meta": {
+    "name": "Twin-Tower Gatehouse",
+    "author": "MCBuild Architect",
+    "description": "Monumental twin-bastion fortress gatehouse featuring vaulted central road arch with raised iron portcullis, furnished guardrooms, wall-walk connectors, and conical slate turrets.",
+    "style": "medieval_citadel",
+    "mode": "aesthetic",
+    "size": [50, 48, 25],
+    "front": "south",
+    "mcDataVersion": 4189
+  },
+  "zones": {
+    "portcullis_hall": { "kind": "room", "from": [12, 14, 6], "to": [37, 23, 18] },
+    "west_guardroom": { "kind": "room", "from": [6, 3, 8], "to": [14, 12, 16] },
+    "east_guardroom": { "kind": "room", "from": [35, 3, 8], "to": [43, 12, 16] }
+  },
+  "palettes": {
+    "$plinth_stone": [
+      { "block": "cobbled_deepslate", "weight": 55 },
+      { "block": "deepslate_bricks", "weight": 30 },
+      { "block": "mossy_cobblestone", "weight": 15 }
+    ],
+    "$wall_stone": [
+      { "block": "stone_bricks", "weight": 68 },
+      { "block": "mossy_stone_bricks", "weight": 18 },
+      { "block": "cracked_stone_bricks", "weight": 14 }
+    ],
+    "$spire_roof": [
+      { "block": "deepslate_tiles", "weight": 55 },
+      { "block": "deepslate_bricks", "weight": 30 },
+      { "block": "polished_deepslate", "weight": 15 }
+    ]
+  },
+  "passes": [
+    {
+      "id": "1_twin_bastions_and_central_mass",
+      "description": "Twin flanking cylindrical gate bastions, central barbican block, and seam spurs",
+      "ops": [
+        { "op": "cylinder", "center": [10, 0, 12], "radius": 8, "height": 3, "hollow": false, "block": "$plinth_stone" },
+        { "op": "cylinder", "center": [39, 0, 12], "radius": 8, "height": 3, "hollow": false, "block": "$plinth_stone" },
+        { "op": "cylinder", "center": [10, 3, 12], "radius": 7, "height": 31, "hollow": true, "thickness": 1.8, "block": "$wall_stone" },
+        { "op": "cylinder", "center": [39, 3, 12], "radius": 7, "height": 31, "hollow": true, "thickness": 1.8, "block": "$wall_stone" },
+        { "op": "cylinder", "center": [10, 2, 12], "radius": 6, "height": 1, "hollow": false, "block": "stone_bricks" },
+        { "op": "cylinder", "center": [39, 2, 12], "radius": 6, "height": 1, "hollow": false, "block": "stone_bricks" },
+        { "op": "cylinder", "center": [10, 13, 12], "radius": 6, "height": 1, "hollow": false, "block": "spruce_planks" },
+        { "op": "cylinder", "center": [39, 13, 12], "radius": 6, "height": 1, "hollow": false, "block": "spruce_planks" },
+        { "op": "cylinder", "center": [10, 24, 12], "radius": 6, "height": 1, "hollow": false, "block": "spruce_planks" },
+        { "op": "cylinder", "center": [39, 24, 12], "radius": 6, "height": 1, "hollow": false, "block": "spruce_planks" },
+        { "op": "box", "from": [12, 0, 5], "to": [37, 24, 19], "block": "$wall_stone" },
+        { "op": "box", "from": [12, 0, 5], "to": [37, 2, 19], "block": "$plinth_stone" },
+        { "op": "box", "from": [0, 0, 9], "to": [5, 13, 15], "block": "$wall_stone" },
+        { "op": "box", "from": [44, 0, 9], "to": [49, 13, 15], "block": "$wall_stone" },
+        { "op": "box", "from": [0, 0, 9], "to": [5, 1, 15], "block": "$plinth_stone" },
+        { "op": "box", "from": [44, 0, 9], "to": [49, 1, 15], "block": "$plinth_stone" }
+      ]
+    },
+    {
+      "id": "2_vault_portcullis_walkways_and_stairs",
+      "description": "Vaulted roadway tunnel, raised iron-bar portcullis, winch room, wall-walk corridors, and doors",
+      "ops": [
+        { "op": "box", "from": [22, 1, 0], "to": [27, 9, 24], "block": "air" },
+        { "op": "plane", "from": [22, 0, 0], "to": [27, 0, 24], "block": "cobblestone" },
+        {
+          "op": "arch",
+          "from": [21, 1, 19],
+          "to": [28, 10, 20],
+          "style": "pointed_gothic",
+          "block": "$wall_stone",
+          "trimStairs": "deepslate_brick_stairs",
+          "carveInterior": true
+        },
+        {
+          "op": "arch",
+          "from": [21, 1, 4],
+          "to": [28, 10, 5],
+          "style": "pointed_gothic",
+          "block": "$wall_stone",
+          "trimStairs": "deepslate_brick_stairs",
+          "carveInterior": true
+        },
+        { "op": "box", "from": [22, 5, 18], "to": [27, 8, 18], "block": "iron_bars" },
+        { "op": "box", "from": [13, 14, 7], "to": [36, 23, 17], "block": "air" },
+        { "op": "plane", "from": [13, 13, 7], "to": [36, 13, 17], "block": "spruce_planks" },
+        { "op": "plane", "from": [13, 24, 6], "to": [36, 24, 18], "block": "dark_oak_planks" },
+        { "op": "box", "from": [0, 14, 11], "to": [10, 16, 13], "block": "air" },
+        { "op": "box", "from": [39, 14, 11], "to": [49, 16, 13], "block": "air" },
+        { "op": "plane", "from": [0, 13, 11], "to": [10, 13, 13], "block": "spruce_planks" },
+        { "op": "plane", "from": [39, 13, 11], "to": [49, 13, 13], "block": "spruce_planks" },
+        { "op": "box", "from": [0, 14, 15], "to": [5, 15, 15], "block": "$wall_stone" },
+        { "op": "box", "from": [44, 14, 15], "to": [49, 15, 15], "block": "$wall_stone" },
+        { "op": "box", "from": [0, 14, 9], "to": [5, 14, 9], "block": "stone_brick_wall" },
+        { "op": "box", "from": [44, 14, 9], "to": [49, 14, 9], "block": "stone_brick_wall" },
+        { "op": "box", "from": [10, 3, 2], "to": [10, 5, 7], "block": "air" },
+        { "op": "box", "from": [39, 3, 2], "to": [39, 5, 7], "block": "air" },
+        { "op": "box", "from": [9, 0, 2], "to": [11, 2, 4], "block": "$plinth_stone" },
+        { "op": "box", "from": [38, 0, 2], "to": [40, 2, 4], "block": "$plinth_stone" },
+        { "op": "set", "pos": [10, 1, 2], "block": "stone_brick_stairs[facing=south]" },
+        { "op": "set", "pos": [39, 1, 2], "block": "stone_brick_stairs[facing=south]" },
+        { "op": "set", "pos": [10, 2, 3], "block": "stone_bricks" },
+        { "op": "set", "pos": [39, 2, 3], "block": "stone_bricks" },
+        { "op": "door", "pos": [10, 3, 5], "block": "dark_oak_door", "facing": "north" },
+        { "op": "door", "pos": [39, 3, 5], "block": "dark_oak_door", "facing": "north" },
+        {
+          "op": "spiral_stairs",
+          "center": [10, 3, 12],
+          "height": 22,
+          "radius": 2,
+          "clockwise": true,
+          "floors": [3, 14, 24],
+          "railingBlock": "spruce_fence",
+          "pillarBlock": "deepslate_brick_wall",
+          "stairsBlock": "spruce_stairs",
+          "slabBlock": "spruce_slab"
+        },
+        {
+          "op": "spiral_stairs",
+          "center": [39, 3, 12],
+          "height": 22,
+          "radius": 2,
+          "clockwise": false,
+          "floors": [3, 14, 24],
+          "railingBlock": "spruce_fence",
+          "pillarBlock": "deepslate_brick_wall",
+          "stairsBlock": "spruce_stairs",
+          "slabBlock": "spruce_slab"
+        }
+      ]
+    },
+    {
+      "id": "3_roofs_furniture_and_lighting",
+      "description": "Barbican gable roof, twin turret cones, copper finials, furnishings, and full interior lighting",
+      "ops": [
+        {
+          "op": "compound_roof",
+          "sections": [
+            {
+              "from": [14, 25, 5],
+              "to": [35, 25, 19],
+              "style": "gable",
+              "ridgeAxis": "x",
+              "pitch": "normal",
+              "overhang": 0
+            }
+          ],
+          "stairsBlock": "deepslate_tile_stairs",
+          "slabBlock": "deepslate_tile_slab",
+          "gableWallBlock": "$wall_stone",
+          "backingBlock": "spruce_planks"
+        },
+        { "op": "cylinder", "center": [10, 34, 12], "radius": 7, "height": 1, "hollow": false, "block": "spruce_planks" },
+        { "op": "cylinder", "center": [39, 34, 12], "radius": 7, "height": 1, "hollow": false, "block": "spruce_planks" },
+        { "op": "cone", "baseCenter": [10, 34, 12], "radius": 8.0, "height": 11, "hollow": true, "curve": 0.45, "block": "$spire_roof" },
+        { "op": "cone", "baseCenter": [39, 34, 12], "radius": 8.0, "height": 11, "hollow": true, "curve": 0.45, "block": "$spire_roof" },
+        { "op": "set", "pos": [10, 45, 12], "block": "cut_copper" },
+        { "op": "set", "pos": [10, 46, 12], "block": "lightning_rod" },
+        { "op": "set", "pos": [39, 45, 12], "block": "cut_copper" },
+        { "op": "set", "pos": [39, 46, 12], "block": "lightning_rod" },
+        { "op": "box", "from": [14, 14, 7], "to": [16, 15, 7], "block": "barrel[facing=south]" },
+        { "op": "box", "from": [33, 14, 7], "to": [35, 15, 7], "block": "barrel[facing=south]" },
+        { "op": "double_chest", "leftPos": [23, 14, 7], "facing": "south" },
+        { "op": "plane", "from": [19, 14, 11], "to": [30, 14, 13], "block": "red_carpet" },
+        { "op": "set", "pos": [7, 3, 10], "block": "barrel[facing=south]" },
+        { "op": "set", "pos": [7, 4, 10], "block": "lantern[hanging=false]" },
+        { "op": "set", "pos": [7, 3, 14], "block": "barrel[facing=north]" },
+        { "op": "set", "pos": [7, 4, 14], "block": "lantern[hanging=false]" },
+        { "op": "set", "pos": [13, 3, 15], "block": "chest[facing=north]" },
+        { "op": "set", "pos": [42, 3, 10], "block": "barrel[facing=south]" },
+        { "op": "set", "pos": [42, 4, 10], "block": "lantern[hanging=false]" },
+        { "op": "set", "pos": [42, 3, 14], "block": "barrel[facing=north]" },
+        { "op": "set", "pos": [42, 4, 14], "block": "lantern[hanging=false]" },
+        { "op": "set", "pos": [36, 3, 15], "block": "chest[facing=north]" },
+        { "op": "set", "pos": [7, 12, 10], "block": "lantern[hanging=true]" },
+        { "op": "set", "pos": [12, 12, 9], "block": "lantern[hanging=true]" },
+        { "op": "set", "pos": [37, 12, 9], "block": "lantern[hanging=true]" },
+        { "op": "set", "pos": [42, 12, 10], "block": "lantern[hanging=true]" },
+        { "op": "set", "pos": [17, 23, 12], "block": "lantern[hanging=true]" },
+        { "op": "set", "pos": [24, 23, 12], "block": "lantern[hanging=true]" },
+        { "op": "set", "pos": [32, 23, 12], "block": "lantern[hanging=true]" },
+        { "op": "set", "pos": [10, 23, 15], "block": "lantern[hanging=true]" },
+        { "op": "set", "pos": [39, 23, 15], "block": "lantern[hanging=true]" },
+        { "op": "set", "pos": [7, 25, 12], "block": "lantern[hanging=false]" },
+        { "op": "set", "pos": [13, 25, 12], "block": "lantern[hanging=false]" },
+        { "op": "set", "pos": [36, 25, 12], "block": "lantern[hanging=false]" },
+        { "op": "set", "pos": [42, 25, 12], "block": "lantern[hanging=false]" },
+        { "op": "set", "pos": [17, 25, 9], "block": "lantern[hanging=false]" },
+        { "op": "set", "pos": [32, 25, 9], "block": "lantern[hanging=false]" },
+        { "op": "set", "pos": [17, 25, 15], "block": "lantern[hanging=false]" },
+        { "op": "set", "pos": [32, 25, 15], "block": "lantern[hanging=false]" },
+        { "op": "set", "pos": [24, 25, 12], "block": "lantern[hanging=false]" },
+        { "op": "set", "pos": [8, 35, 10], "block": "lantern[hanging=false]" },
+        { "op": "set", "pos": [12, 35, 10], "block": "lantern[hanging=false]" },
+        { "op": "set", "pos": [8, 35, 14], "block": "lantern[hanging=false]" },
+        { "op": "set", "pos": [12, 35, 14], "block": "lantern[hanging=false]" },
+        { "op": "set", "pos": [37, 35, 10], "block": "lantern[hanging=false]" },
+        { "op": "set", "pos": [41, 35, 10], "block": "lantern[hanging=false]" },
+        { "op": "set", "pos": [37, 35, 14], "block": "lantern[hanging=false]" },
+        { "op": "set", "pos": [41, 35, 14], "block": "lantern[hanging=false]" },
+        { "op": "set", "pos": [10, 33, 12], "block": "lantern[hanging=true]" },
+        { "op": "set", "pos": [39, 33, 12], "block": "lantern[hanging=true]" },
+        { "op": "set", "pos": [21, 5, 20], "block": "wall_torch[facing=south]" },
+        { "op": "set", "pos": [28, 5, 20], "block": "wall_torch[facing=south]" },
+        { "op": "set", "pos": [21, 5, 4], "block": "wall_torch[facing=north]" },
+        { "op": "set", "pos": [28, 5, 4], "block": "wall_torch[facing=north]" }
+      ]
+    }
+  ]
+}

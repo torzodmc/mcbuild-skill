@@ -11,8 +11,7 @@ import type {
   SetOpSchema,
   SphereOrDomeOpSchema,
 } from '../schema.ts';
-import type { Axis, Vec3 } from '../types.ts';
-import type { VoxelGrid } from '../voxel-grid.ts';
+import type { Axis, Vec3, VoxelVolume } from '../types.ts';
 import { type CompileContext, normalizeBoxBounds } from './compile-context.ts';
 
 type SetOp = ResolvedOp<z.infer<typeof SetOpSchema>>;
@@ -26,7 +25,7 @@ type ConeOrPyramidOp = ResolvedOp<z.infer<typeof ConeOrPyramidOpSchema>>;
 type BezierTubeOp = ResolvedOp<z.infer<typeof BezierTubeOpSchema>>;
 
 function paintSphereBrush(
-  grid: VoxelGrid,
+  grid: VoxelVolume,
   cx: number,
   cy: number,
   cz: number,
@@ -65,13 +64,13 @@ function paintSphereBrush(
   }
 }
 
-export function executeSetOp(grid: VoxelGrid, op: SetOp, ctx: CompileContext, seed: number): void {
+export function executeSetOp(grid: VoxelVolume, op: SetOp, ctx: CompileContext, seed: number): void {
   const [x, y, z] = op.pos;
   ctx.placeSpec(grid, x, y, z, op.block, seed, op.mask, undefined, undefined, 'set');
 }
 
 export function executePointsOp(
-  grid: VoxelGrid,
+  grid: VoxelVolume,
   op: PointsOp,
   ctx: CompileContext,
   seed: number
@@ -81,7 +80,7 @@ export function executePointsOp(
   }
 }
 
-export function executeBoxOp(grid: VoxelGrid, op: BoxOp, ctx: CompileContext, seed: number): void {
+export function executeBoxOp(grid: VoxelVolume, op: BoxOp, ctx: CompileContext, seed: number): void {
   const { minX, maxX, minY, maxY, minZ, maxZ } = normalizeBoxBounds(op.from, op.to);
   const t = Math.max(1, op.wallThickness ?? 1);
 
@@ -127,7 +126,7 @@ export function executeBoxOp(grid: VoxelGrid, op: BoxOp, ctx: CompileContext, se
 }
 
 export function executePlaneOp(
-  grid: VoxelGrid,
+  grid: VoxelVolume,
   op: PlaneOp,
   ctx: CompileContext,
   seed: number
@@ -142,7 +141,7 @@ export function executePlaneOp(
   }
 }
 
-export function executeLineOp(grid: VoxelGrid, op: LineOp, ctx: CompileContext, seed: number): void {
+export function executeLineOp(grid: VoxelVolume, op: LineOp, ctx: CompileContext, seed: number): void {
   const [x1, y1, z1] = op.from;
   const [x2, y2, z2] = op.to;
   const dx = x2 - x1;
@@ -161,7 +160,7 @@ export function executeLineOp(grid: VoxelGrid, op: LineOp, ctx: CompileContext, 
 }
 
 export function executeCylinderOp(
-  grid: VoxelGrid,
+  grid: VoxelVolume,
   op: CylinderOp,
   ctx: CompileContext,
   seed: number
@@ -208,7 +207,7 @@ export function executeCylinderOp(
 }
 
 export function executeSphereOrDomeOp(
-  grid: VoxelGrid,
+  grid: VoxelVolume,
   op: SphereOrDomeOp,
   ctx: CompileContext,
   seed: number
@@ -267,7 +266,7 @@ export function executeSphereOrDomeOp(
 }
 
 export function executeConeOrPyramidOp(
-  grid: VoxelGrid,
+  grid: VoxelVolume,
   op: ConeOrPyramidOp,
   ctx: CompileContext,
   seed: number
@@ -330,7 +329,7 @@ function evalBezierPoint(pts: Vec3[], t: number): [number, number, number] {
 }
 
 export function executeBezierTubeOp(
-  grid: VoxelGrid,
+  grid: VoxelVolume,
   op: BezierTubeOp,
   ctx: CompileContext,
   seed: number

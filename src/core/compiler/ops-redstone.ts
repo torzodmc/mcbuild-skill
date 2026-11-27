@@ -7,9 +7,8 @@ import type {
   SignOpSchema,
   WaterStreamOpSchema,
 } from '../schema.ts';
-import type { Dir6, HorizontalDir, Vec3 } from '../types.ts';
+import type { Dir6, HorizontalDir, Vec3, VoxelVolume } from '../types.ts';
 import { dirOffset, oppositeDir } from '../registry/transform.ts';
-import type { VoxelGrid } from '../voxel-grid.ts';
 import type { CompileContext } from './compile-context.ts';
 
 type SignOp = ResolvedOp<z.infer<typeof SignOpSchema>>;
@@ -30,7 +29,7 @@ function deltaToDir6(dx: number, dy: number, dz: number): Dir6 | null {
 }
 
 export function executeSignOp(
-  grid: VoxelGrid,
+  grid: VoxelVolume,
   op: SignOp,
   ctx: CompileContext,
   seed: number
@@ -64,7 +63,7 @@ export function executeSignOp(
 }
 
 export function executeContainerOp(
-  grid: VoxelGrid,
+  grid: VoxelVolume,
   op: ContainerOp,
   ctx: CompileContext,
   seed: number
@@ -98,7 +97,7 @@ export function executeContainerOp(
 }
 
 export function executeRedstoneComponentOp(
-  grid: VoxelGrid,
+  grid: VoxelVolume,
   op: RedstoneComponentOp,
   ctx: CompileContext,
   seed: number
@@ -259,7 +258,7 @@ export function executeRedstoneComponentOp(
 }
 
 export function executeHopperChainOp(
-  grid: VoxelGrid,
+  grid: VoxelVolume,
   op: HopperChainOp,
   ctx: CompileContext,
   seed: number
@@ -303,7 +302,7 @@ export function executeHopperChainOp(
 }
 
 export function executeWaterStreamOp(
-  grid: VoxelGrid,
+  grid: VoxelVolume,
   op: WaterStreamOp,
   ctx: CompileContext,
   seed: number

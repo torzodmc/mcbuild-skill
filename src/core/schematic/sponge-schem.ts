@@ -1,6 +1,7 @@
 import type { SchematicMeta, TileEntityData, Vec3 } from '../types.ts';
 import type { BlockRegistry } from '../registry/block-registry.ts';
 import { formatBlockState } from '../registry/block-registry.ts';
+import type { SparseChunkGrid } from '../sparse-grid.ts';
 import { VoxelGrid, isAirName } from '../voxel-grid.ts';
 import {
   type NbtCompoundTag,
@@ -19,16 +20,25 @@ import {
 } from './nbt-codec.ts';
 
 function writeVarInts(values: Uint16Array): Uint8Array {
-  const bytes: number[] = [];
+  let buf = new Uint8Array(Math.max(256, Math.ceil(values.length * 1.25)));
+  let pos = 0;
   for (let i = 0; i < values.length; i++) {
     let val = values[i];
-    while ((val & ~0x7f) !== 0) {
-      bytes.push((val & 0x7f) | 0x80);
+    while (true) {
+      if (pos + 4 >= buf.length) {
+        const next = new Uint8Array(buf.length * 2);
+        next.set(buf);
+        buf = next;
+      }
+      if ((val & ~0x7f) === 0) {
+        buf[pos++] = val & 0x7f;
+        break;
+      }
+      buf[pos++] = (val & 0x7f) | 0x80;
       val >>>= 7;
     }
-    bytes.push(val & 0x7f);
   }
-  return new Uint8Array(bytes);
+  return buf.subarray(0, pos);
 }
 
 function readVarInts(bytes: Uint8Array, expectedCount: number): Uint16Array {
@@ -109,6 +119,29 @@ export function exportSpongeSchem(grid: VoxelGrid, meta: SchematicMeta): Uint8Ar
   });
 
   return encodeNbt('Schematic', root, true);
+}
+
+const MAX_SPONGE_SPARSE_VOLUME = 32_000_000;
+
+/**
+ * Exports a SparseChunkGrid cropped tightly to non-air bounds as a Sponge Schematic v2 `.schem`.
+ */
+export function exportSparseSpongeSchem(world: SparseChunkGrid, meta: SchematicMeta): Uint8Array {
+  const bounds = world.getNonAirBounds();
+  if (!bounds) {
+    return exportSpongeSchem(new VoxelGrid([1, 1, 1]), meta);
+  }
+  const rx = bounds.max[0] - bounds.min[0] + 1;
+  const ry = bounds.max[1] - bounds.min[1] + 1;
+  const rz = bounds.max[2] - bounds.min[2] + 1;
+  const croppedVolume = rx * ry * rz;
+  if (croppedVolume > MAX_SPONGE_SPARSE_VOLUME) {
+    throw new Error(
+      `Cropped bounding volume (${rx}x${ry}x${rz} = ${croppedVolume} voxels) exceeds Sponge .schem limit (${MAX_SPONGE_SPARSE_VOLUME}). Export as multi-region .litematic instead.`
+    );
+  }
+  const sub = world.extractSubGrid(bounds.min, bounds.max);
+  return exportSpongeSchem(sub, meta);
 }
 
 /**
