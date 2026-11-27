@@ -116,12 +116,12 @@ Design each unique module (`16–96` blocks) using the full `/mcbuild` v1.1 blue
     "groundY": 8
   },
   "palettes": {
-    "wall": "minecraft:stone_bricks",
-    "trim": "minecraft:polished_andesite",
-    "roof": "minecraft:deepslate_tiles"
+    "$wall": "minecraft:stone_bricks",
+    "$trim": "minecraft:polished_andesite",
+    "$roof": "minecraft:deepslate_tiles"
   },
   "sitePasses": [
-    { "name": "moat_and_courtyard", "ops": [] }
+    { "id": "moat_and_courtyard", "description": "World-space moat, lawns, roads, and courtyard", "ops": [] }
   ],
   "modules": {
     "curtain_wall": {
@@ -161,7 +161,35 @@ Design each unique module (`16–96` blocks) using the full `/mcbuild` v1.1 blue
     - `270`: `[lz, ly, sx - 1 - lx]`
   - Mirroring (`"x"` or `"z"`) applies **after** rotation along the transformed box axes (`"x"` flips `x` across transformed width; `"z"` flips `z` across transformed depth).
 - **Repeated Placements:** When `repeat.count` expands to `N > 1` total instances (`x` innermost, then `z`, then `y`), placement IDs become `<id>_0`, `<id>_1`, ..., `<id>_{N-1}`. Single placements keep exact `<id>`.
-- **SiteTerrain Execution Order:** `sitePasses` run **first** on `SparseChunkGrid`, then `placements` stamp on top (`mask: "replace_all"` or `"only_air"`), followed by cross-boundary `resolveSparseAutoStatesAtCoords` stitching fences, walls, panes, stairs, and redstone wires seamlessly across module seams!
+- **SiteTerrain Execution Order:** `sitePasses` (`{ id, description, ops }`) run **first** on `SparseChunkGrid`, then `placements` stamp on top (`mask: "replace_all"` or `"only_air"`), followed by cross-boundary `resolveSparseAutoStatesAtCoords` stitching fences, walls, panes, stairs, and redstone wires seamlessly across module seams!
+
+---
+
+## Module `.mcbuild.json` (`version: "1.1"`) Format & `ops` Quick Reference
+
+Each `modules/<name>.mcbuild.json` uses the full **MCBuild DSL v1.1** schema (`meta.size` max `[256, 256, 256]`; every op below also works inside `.mcassembly.json` `sitePasses`):
+
+```json
+{
+  "version": "1.1",
+  "meta": { "name": "Keep Module", "author": "MCBuild Architect", "description": "...", "style": "medieval", "mode": "aesthetic", "size": [32, 24, 32], "front": "south", "mcDataVersion": 4189 },
+  "vars": { "floorY": 1, "wallH": 5 },
+  "zones": {
+    "great_hall": {
+      "kind": "room", "floorY": 1, "from": [2, 1, 2], "to": [29, 8, 29],
+      "openings": [{ "id": "south_gate", "pos": [15, 1, 29], "facing": "south", "width": 3, "height": 4, "kind": "door", "connectsTo": "exterior" }]
+    }
+  },
+  "palettes": { "$wall": "stone_bricks", "$trim": "polished_andesite", "$roof": "deepslate_tile_stairs" },
+  "components": {},
+  "passes": [{ "id": "1_shell", "description": "Structure and lighting", "ops": [] }]
+}
+```
+
+- **Expressions & Scope:** Safe math strings (`"$var + 1"`, `floor/ceil/round/abs/min/max`) in coords/counts; `in_zone` (`clip: "interior"|"bounds"|"none"`, `protectShell: true`, `protectOpenings: true`) isolates room detailing & binds `$zw/$zh/$zd/$zcx/$zcz`; `mask` (`"only_air"`, `"only_solid"`, `"replace_all"`, `{ "except": [...] }`, `{ "only": [...] }`); `clearance` reserves stair/walkway air.
+- **Primitives:** `set`, `points`, `box` (`solid|hollow|walls|frame`), `plane`, `line`, `cylinder`, `sphere`, `dome`, `cone`/`pyramid`, `bezier_tube`.
+- **Architecture & Interiors:** `compound_roof`, `gable_roof`, `hip_roof`, `arch`, `stairs_run`, `spiral_stairs` (`floors: [...]`), `door`, `bed`, `double_chest`, `sign`, `container`.
+- **Redstone & Composition:** `redstone_component` (`kind`: `repeater|comparator|observer|piston|sticky_piston|dispenser|dropper|hopper|crafter|copper_bulb`), `"redstone_wire"` via `set`/`line`/`box`, `hopper_chain`, `water_stream`, `place`, `repeat`, `polar_repeat`, `mirror`, `replace`, `scatter`.
 
 ---
 
