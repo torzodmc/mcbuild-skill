@@ -191,35 +191,52 @@ describe('Area Partitioning, Boundary Clipping & Shell Lock', () => {
     expect(compiled.grid.getName(12, 1, 6)).toBe('minecraft:oak_fence');
   });
 
-  it('normalizes shorthand zone openings (optional id/facing, connect alias, stairway kind) for standalone prompts', () => {
+  it('normalizes shorthand zone openings and common LLM enum synonyms for standalone prompts', () => {
     const bp = parseBuildBlueprint({
       version: '1.1',
-      meta: { name: 'Standalone Shorthand Openings', size: [16, 8, 16], mode: 'aesthetic' },
+      meta: { name: 'Standalone Shorthand Openings', size: [20, 8, 16], mode: 'aesthetic' },
       zones: {
         foyer: {
-          kind: 'hallway',
+          kind: 'foyer',
           floorY: 1,
           from: [3, 1, 9],
           to: [7, 5, 13],
-          openings: [{ pos: [5, 1, 9], kind: 'door', connect: 'main_hall' }],
+          openings: [{ pos: [5, 1, 9], kind: 'doorway', connect: 'main_hall' }],
         },
         main_hall: {
           kind: 'room',
           floorY: 1,
           from: [3, 1, 3],
           to: [12, 5, 9],
-          openings: [{ pos: [8, 1, 6], kind: 'stairway' }],
+          openings: [
+            { pos: [8, 1, 6], kind: 'stairs' },
+            { pos: [10, 4, 6], kind: 'stair_top' },
+          ],
+        },
+        secret_basement: {
+          kind: 'basement',
+          floorY: 1,
+          from: [13, 1, 3],
+          to: [17, 5, 9],
+          openings: [{ pos: [13, 1, 5], kind: 'arch', connectsTo: 'main_hall' }],
+        },
+        courtyard_patio: {
+          kind: 'courtyard',
+          floorY: 1,
+          from: [13, 1, 10],
+          to: [17, 5, 13],
         },
       },
       passes: [
         {
           id: 'shell',
-          ops: [{ op: 'box', from: [3, 0, 3], to: [12, 0, 13], block: 'oak_planks' }],
+          ops: [{ op: 'box', from: [3, 0, 3], to: [17, 0, 13], block: 'oak_planks' }],
         },
       ],
     });
 
     const compiled = compileBlueprint(bp, registry);
+    expect(compiled.zones.foyer.kind).toBe('hallway');
     expect(compiled.zones.foyer.openings?.[0]).toMatchObject({
       id: 'opening_1',
       facing: 'south',
@@ -230,5 +247,15 @@ describe('Area Partitioning, Boundary Clipping & Shell Lock', () => {
       id: 'opening_1',
       kind: 'stair_entry',
     });
+    expect(compiled.zones.main_hall.openings?.[1]).toMatchObject({
+      id: 'opening_2',
+      kind: 'stair_exit',
+    });
+    expect(compiled.zones.secret_basement.kind).toBe('room');
+    expect(compiled.zones.secret_basement.openings?.[0]).toMatchObject({
+      kind: 'archway',
+      connectsTo: 'main_hall',
+    });
+    expect(compiled.zones.courtyard_patio.kind).toBe('exterior');
   });
 });

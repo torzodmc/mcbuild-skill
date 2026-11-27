@@ -524,6 +524,89 @@ export const BuildOpSchema: z.ZodType<BuildOp, z.ZodTypeDef, unknown> = z.discri
   ClearanceOpSchema,
 ]);
 
+const OPENING_KIND_SYNONYMS: Record<
+  string,
+  'door' | 'archway' | 'stair_entry' | 'stair_exit' | 'window'
+> = {
+  arch: 'archway',
+  archway: 'archway',
+  passage: 'archway',
+  opening: 'archway',
+  corridor: 'archway',
+  tunnel: 'archway',
+  portal: 'archway',
+  door: 'door',
+  doorway: 'door',
+  gate: 'door',
+  entrance: 'door',
+  exit: 'door',
+  trapdoor: 'door',
+  hatch: 'door',
+  stair_entry: 'stair_entry',
+  stairway: 'stair_entry',
+  stairs: 'stair_entry',
+  stair: 'stair_entry',
+  staircase: 'stair_entry',
+  ladder: 'stair_entry',
+  stair_exit: 'stair_exit',
+  landing: 'stair_exit',
+  stair_top: 'stair_exit',
+  window: 'window',
+  balcony: 'window',
+};
+
+const ZONE_KIND_SYNONYMS: Record<
+  string,
+  'room' | 'hallway' | 'stairwell' | 'farm_bay' | 'exterior'
+> = {
+  room: 'room',
+  chamber: 'room',
+  bedroom: 'room',
+  kitchen: 'room',
+  study: 'room',
+  library: 'room',
+  basement: 'room',
+  attic: 'room',
+  cellar: 'room',
+  storage: 'room',
+  workshop: 'room',
+  tower: 'room',
+  hall: 'room',
+  interior: 'room',
+  hallway: 'hallway',
+  corridor: 'hallway',
+  foyer: 'hallway',
+  entry: 'hallway',
+  entryway: 'hallway',
+  landing: 'hallway',
+  passage: 'hallway',
+  gallery: 'hallway',
+  stairwell: 'stairwell',
+  stairs: 'stairwell',
+  staircase: 'stairwell',
+  stairway: 'stairwell',
+  farm_bay: 'farm_bay',
+  farm: 'farm_bay',
+  redstone: 'farm_bay',
+  storage_bay: 'farm_bay',
+  machine: 'farm_bay',
+  exterior: 'exterior',
+  garden: 'exterior',
+  courtyard: 'exterior',
+  patio: 'exterior',
+  porch: 'exterior',
+  balcony: 'exterior',
+  terrace: 'exterior',
+  roof: 'exterior',
+  yard: 'exterior',
+};
+
+function normalizeEnumAlias(val: unknown, table: Record<string, string>): unknown {
+  if (typeof val !== 'string') return val;
+  const key = val.trim().toLowerCase();
+  return table[key] ?? val.trim();
+}
+
 export const ZoneOpeningSchema = z
   .object({
     id: z.string().min(1).optional(),
@@ -531,27 +614,25 @@ export const ZoneOpeningSchema = z
     facing: HorizontalDirSchema.default('south'),
     width: z.number().int().min(1).max(8).default(1),
     height: z.number().int().min(2).max(8).default(2),
-    kind: z
-      .enum(['door', 'archway', 'stair_entry', 'stair_exit', 'window', 'stairway'])
-      .default('door'),
+    kind: z.preprocess(
+      (v) => normalizeEnumAlias(v, OPENING_KIND_SYNONYMS),
+      z.enum(['door', 'archway', 'stair_entry', 'stair_exit', 'window']).default('door')
+    ),
     connectsTo: z.string().min(1).optional(),
     connect: z.string().min(1).optional(),
   })
-  .transform(({ connect, connectsTo, kind, ...rest }) => ({
+  .transform(({ connect, connectsTo, ...rest }) => ({
     ...rest,
-    kind: (kind === 'stairway' ? 'stair_entry' : kind) as
-      | 'door'
-      | 'archway'
-      | 'stair_entry'
-      | 'stair_exit'
-      | 'window',
     ...(connectsTo ?? connect ? { connectsTo: connectsTo ?? connect } : {}),
   }));
 
 export const ZoneDefSchema = z.object({
   from: Vec3ExprSchema,
   to: Vec3ExprSchema,
-  kind: z.enum(['room', 'hallway', 'stairwell', 'farm_bay', 'exterior']).default('room'),
+  kind: z.preprocess(
+    (v) => normalizeEnumAlias(v, ZONE_KIND_SYNONYMS),
+    z.enum(['room', 'hallway', 'stairwell', 'farm_bay', 'exterior']).default('room')
+  ),
   floorY: IntExprSchema.optional(),
   parent: z.string().min(1).optional(),
   allowOverlap: z.boolean().optional(),

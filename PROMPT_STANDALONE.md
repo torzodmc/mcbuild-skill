@@ -66,6 +66,7 @@ Return **one** valid JSON code block conforming strictly to the schema below (de
 
 ### Expressions, Zones & Protection
 - **Parametric Formulas (`vars`):** Use safe formula strings (`"$var + 1"`, `"floor($wingW / 2)"`, `"ceil(...)"`, `"round(...)"`, `"abs(...)"`, `"min(...)"`, `"max(...)"`) in `[x, y, z]`, `count`, `height`, `steps`, or `planeCoord`.
+- **Zones & Openings:** `zones.<name>.kind` must be `"room" | "hallway" | "stairwell" | "farm_bay" | "exterior"`; `openings[].kind` must be `"door" | "archway" | "stair_entry" | "stair_exit" | "window"` (with `id`, `pos`, `facing`, optional `width`, `height`, `connectsTo`).
 - **`in_zone` (Border & Shell Locks):** `{ "op": "in_zone", "zone": "main_hall", "clip": "interior" | "bounds" | "none", "protectShell": true, "protectOpenings": true, "ops": [...] }` shifts child coords relative to `zone.from`, auto-binds `$zw`, `$zh`, `$zd`, `$zcx`, `$zcz`, keeps room writes inside the zone without spilling into adjacent rooms, and protects perimeter walls and doorways against accidental overwriting!
 - **Masks (`mask`):** `"mask": "only_air"`, `"mask": "replace_all"`, `{ "only": [...] }`, or `{ "except": ["$roof", "stripped_spruce_log", "spruce_door"] }`.
 - **`clearance`:** `{ "op": "clearance", "from": [...], "to": [...], "label": "stair_entry", "enforce": "block" | "warn", "carve": true }` reserves walkways, door swings, and stairheads against accidental collisions.
