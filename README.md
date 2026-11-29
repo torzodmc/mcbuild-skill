@@ -5,6 +5,10 @@ This is a skill to generate minecraft builds by AI Agents. This is supposed to b
 So basicly, the outputs the builds in a json format ( this is like the best way i could think of ) , and i have build a renderer type thing where you can just open it and upload the json file to view the build in 3d. Its kinda cool. If ur using something like antigravity to generate a build, after its done it will output a html file in the folder for you to see the 3d view, no need to manually deal with the json file. In the 3d viewer, theres an option to export the build as a schematic or litematica file to actually use in minecraft.
 
 So this is still in development and but its kinda good, better than what i hoped for. Still working on large projects tho, right now when dealing with massive builds, to keep the details and beauty intact, it splits it into multiple sections nand launches sub agents to build them, but right now the ai kind of lacks a sence of detail and beauty etc etc, im defently working on improving it tho 
+
+TIP : it may show errors on the first try but just copy paste it to the ai and it should work file and just dont expect the ai to actually give you exactly what you expect in the first prompt itself, keep prompting it to correct or fit to your expectations
+
+
 ---
 
 ## Which File Should You Use?
