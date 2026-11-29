@@ -1,7 +1,10 @@
 # MCBuild Skill — AI Minecraft Build Generator & Built-in 3D Litematica Studio
 
-An AI-first Minecraft architecture and redstone engineering skill (`v2`) with a **pure-Node 6-panel PNG renderer (`mcbuild render` / `check`)**, **spatial & redstone QA linter** (1x2 player walkability BFS, sky-leak detector, 0..15 block-light mob-spawn check, blocked windows, >15 wire decay, hopper loops), **built-in 3D WebGL Studio** (`deepslate` + vanilla 1.21.4 textures, Orbit / Fly / **First-Person Walk** modes + **Live SSE hot-reload**), and **1-click `.litematic` / `.schem` / `.nbt` import & export**.
+This is a skill to generate minecraft builds by AI Agents. This is supposed to be used by software such as claude code, antigravity , codex etc but i have also indcluded standalone skill files so that the users can generate a build from any ai agent they want to.
 
+So basicly, the outputs the builds in a json format ( this is like the best way i could think of ) , and i have build a renderer type thing where you can just open it and upload the json file to view the build in 3d. Its kinda cool. If ur using something like antigravity to generate a build, after its done it will output a html file in the folder for you to see the 3d view, no need to manually deal with the json file. In the 3d viewer, theres an option to export the build as a schematic or litematica file to actually use in minecraft.
+
+So this is still in development and but its kinda good, better than what i hoped for. Still working on large projects tho, right now when dealing with massive builds, to keep the details and beauty intact, it splits it into multiple sections nand launches sub agents to build them, but right now the ai kind of lacks a sence of detail and beauty etc etc, im defently working on improving it tho 
 ---
 
 ## Which File Should You Use?
