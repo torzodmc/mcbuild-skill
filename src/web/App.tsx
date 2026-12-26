@@ -714,6 +714,7 @@ export function App() {
           shaderSettings={shaderSettings}
           onChangeShaderSettings={updateShaderSettings}
           onCaptureScreenshot={handleCaptureScreenshot}
+          engineLabel={ctrl?.engineLabel}
           onSnapPreset={(preset) => setPresetRequest((prev) => ({ preset, seq: (prev?.seq ?? 0) + 1 }))}
           onOpenExport={() => setExportOpen(true)}
           hasGrid={Boolean(activeGrid)}

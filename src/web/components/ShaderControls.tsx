@@ -14,6 +14,7 @@ interface ShaderControlsProps {
   onChange: (next: ShaderSettings) => void;
   onCaptureScreenshot: () => void;
   disabled?: boolean;
+  engineLabel?: string;
 }
 
 export function ShaderControls({
@@ -21,6 +22,7 @@ export function ShaderControls({
   onChange,
   onCaptureScreenshot,
   disabled = false,
+  engineLabel,
 }: ShaderControlsProps) {
   const [open, setOpen] = useState(false);
   const popRef = useRef<HTMLDivElement | null>(null);
@@ -199,7 +201,10 @@ export function ShaderControls({
               <div className="grid grid-cols-2 gap-1.5 pt-1 text-[11px]">
                 {(
                   [
+                    ['ssao', 'SSAO Contact'],
+                    ['pbrDetail', 'PBR Sheen'],
                     ['bloom', 'Lantern Bloom'],
+                    ['sunShafts', 'Sun Shafts'],
                     ['clouds', 'Sky Clouds'],
                     ['fog', 'Distance Fog'],
                     ['waterEffects', 'Water Sheen'],
@@ -222,8 +227,13 @@ export function ShaderControls({
             </div>
           )}
 
-          <div className="mt-2.5 border-t border-slate-800 pt-2 text-[10px] text-slate-500">
-            Tip: Press <kbd className="rounded bg-slate-800 px-1 py-0.5 text-slate-300">L</kbd> anytime to cycle lighting presets. Runs 100% offline.
+          <div className="mt-2.5 border-t border-slate-800 pt-2 text-[10px] text-slate-500 space-y-1">
+            {engineLabel && (
+              <div className="font-mono text-[10px] text-emerald-400/90">{engineLabel}</div>
+            )}
+            <div>
+              Press <kbd className="rounded bg-slate-800 px-1 py-0.5 text-slate-300">L</kbd> to cycle lighting · <kbd className="rounded bg-slate-800 px-1 py-0.5 text-slate-300">F</kbd> Fullscreen. Runs 100% offline.
+            </div>
           </div>
         </div>
       )}

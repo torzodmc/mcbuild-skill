@@ -17,6 +17,9 @@ export interface ShaderSettings {
   clouds: boolean;
   fog: boolean;
   waterEffects: boolean;
+  ssao: boolean;
+  pbrDetail: boolean;
+  sunShafts: boolean;
 }
 
 export interface ShaderPresetConfig {
@@ -251,6 +254,9 @@ export const DEFAULT_SHADER_SETTINGS: ShaderSettings = {
   clouds: true,
   fog: true,
   waterEffects: true,
+  ssao: true,
+  pbrDetail: true,
+  sunShafts: true,
 };
 
 const STORAGE_KEY = 'mcbuild.shaderSettings.v1';
@@ -285,6 +291,9 @@ export function loadSavedShaderSettings(): ShaderSettings {
       clouds: typeof parsed.clouds === 'boolean' ? parsed.clouds : true,
       fog: typeof parsed.fog === 'boolean' ? parsed.fog : true,
       waterEffects: typeof parsed.waterEffects === 'boolean' ? parsed.waterEffects : true,
+      ssao: typeof parsed.ssao === 'boolean' ? parsed.ssao : true,
+      pbrDetail: typeof parsed.pbrDetail === 'boolean' ? parsed.pbrDetail : true,
+      sunShafts: typeof parsed.sunShafts === 'boolean' ? parsed.sunShafts : true,
     };
   } catch {
     return { ...DEFAULT_SHADER_SETTINGS };

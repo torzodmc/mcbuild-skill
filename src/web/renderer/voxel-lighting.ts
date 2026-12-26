@@ -8,6 +8,7 @@ export const MATERIAL_EMISSIVE = 1;
 export const MATERIAL_WATER = 2;
 export const MATERIAL_FOLIAGE = 3;
 export const MATERIAL_GLASS = 4;
+export const MATERIAL_METALLIC = 5;
 
 const DENSE_VOXEL_LIMIT = 2_000_000;
 
@@ -143,6 +144,32 @@ export function classifyBlockMaterial(state: CanonicalBlockState): number {
     n.endsWith('_sapling')
   ) {
     return MATERIAL_FOLIAGE;
+  }
+  if (
+    n.includes('copper') ||
+    n.includes('iron_') ||
+    n === 'minecraft:iron_block' ||
+    n === 'minecraft:gold_block' ||
+    n === 'minecraft:raw_gold_block' ||
+    n === 'minecraft:diamond_block' ||
+    n === 'minecraft:emerald_block' ||
+    n === 'minecraft:netherite_block' ||
+    n === 'minecraft:amethyst_block' ||
+    n === 'minecraft:budding_amethyst' ||
+    n === 'minecraft:prismarine_bricks' ||
+    n === 'minecraft:dark_prismarine' ||
+    n === 'minecraft:chain' ||
+    n === 'minecraft:anvil' ||
+    n === 'minecraft:bell' ||
+    n === 'minecraft:gilded_blackstone' ||
+    n.startsWith('minecraft:polished_') ||
+    n.startsWith('minecraft:smooth_quartz') ||
+    n === 'minecraft:quartz_block' ||
+    n === 'minecraft:quartz_pillar' ||
+    n === 'minecraft:glazed_terracotta' ||
+    n.endsWith('_glazed_terracotta')
+  ) {
+    return MATERIAL_METALLIC;
   }
   return MATERIAL_SOLID;
 }

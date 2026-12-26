@@ -14,6 +14,9 @@ import { isAirName } from '../../core/voxel-grid.ts';
 import type { MeshBuildProgress } from './fast-chunk-mesher.ts';
 import { DEFAULT_SHADER_SETTINGS, type ShaderSettings } from './shader-presets.ts';
 import { ShaderSceneRenderer } from './shader-renderer.ts';
+import { WebGL2VoxelRenderer } from './webgl2-renderer.ts';
+
+type ActiveVoxelRenderer = WebGL2VoxelRenderer | ShaderSceneRenderer;
 
 export type CameraMode = 'orbit' | 'fly' | 'walk';
 export type CameraPreset = 'iso' | 'north' | 'south' | 'east' | 'west' | 'top';
@@ -144,9 +147,10 @@ class SurfaceCulledStructureProvider implements StructureProvider {
 
 export class ViewportController {
   private readonly canvas: HTMLCanvasElement;
-  private readonly gl: WebGLRenderingContext;
+  private readonly gl: WebGLRenderingContext | WebGL2RenderingContext;
   private readonly renderer: StructureRenderer;
-  private readonly shaderRenderer: ShaderSceneRenderer | null;
+  private readonly shaderRenderer: ActiveVoxelRenderer | null;
+  readonly engineLabel: string;
   private shaderSettings: ShaderSettings = { ...DEFAULT_SHADER_SETTINGS };
   private readonly startMs = performance.now();
   private grid: VoxelVolume | null = null;
@@ -200,7 +204,14 @@ export class ViewportController {
     this.onPointerLockCallback = callbacks?.onPointerLockChange;
     this.onMeshProgressCallback = callbacks?.onMeshProgress;
 
-    const gl = canvas.getContext('webgl', { antialias: true, alpha: false, preserveDrawingBuffer: true });
+    const glOpts: WebGLContextAttributes = {
+      antialias: true,
+      alpha: false,
+      preserveDrawingBuffer: true,
+      powerPreference: 'high-performance',
+    };
+    const gl2 = canvas.getContext('webgl2', glOpts);
+    const gl = gl2 ?? canvas.getContext('webgl', glOpts);
     if (!gl) {
       throw new Error('WebGL context could not be initialized');
     }
@@ -221,16 +232,37 @@ export class ViewportController {
     // Prevent dark mipmap halos around alpha-cutout flowers, grass, sugar_cane, and panes
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
 
-    let sr: ShaderSceneRenderer | null = null;
-    try {
-      const candidate = new ShaderSceneRenderer(gl, resources);
-      sr = candidate.isAvailable ? candidate : null;
-      if (!sr) candidate.dispose();
-    } catch (err) {
-      console.warn('[MCBuild Shader] ShaderSceneRenderer unavailable, falling back to flat mode:', err);
-      sr = null;
+    let sr: ActiveVoxelRenderer | null = null;
+    let label = 'WebGL 1 · Basic';
+    if (gl2) {
+      try {
+        const candidate2 = new WebGL2VoxelRenderer(gl2, resources);
+        if (candidate2.isAvailable) {
+          sr = candidate2;
+          label = candidate2.engineLabel;
+        } else {
+          candidate2.dispose();
+        }
+      } catch (err) {
+        console.warn('[MCBuild] WebGL2VoxelRenderer unavailable, falling back to WebGL1:', err);
+      }
+    }
+    if (!sr) {
+      try {
+        const candidate1 = new ShaderSceneRenderer(gl, resources);
+        if (candidate1.isAvailable) {
+          sr = candidate1;
+          label = 'WebGL 1 · Fallback';
+        } else {
+          candidate1.dispose();
+        }
+      } catch (err) {
+        console.warn('[MCBuild Shader] ShaderSceneRenderer unavailable, falling back to flat mode:', err);
+        sr = null;
+      }
     }
     this.shaderRenderer = sr;
+    this.engineLabel = label;
 
     this.resizeCanvas();
     this.resizeObserver = new ResizeObserver(() => this.resizeCanvas());

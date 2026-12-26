@@ -59,6 +59,7 @@ interface UploadAndGalleryBarProps {
   shaderSettings: ShaderSettings;
   onChangeShaderSettings: (next: ShaderSettings) => void;
   onCaptureScreenshot: () => void;
+  engineLabel?: string;
   onSnapPreset: (preset: CameraPreset) => void;
   onOpenExport: () => void;
   hasGrid: boolean;
@@ -77,6 +78,7 @@ export function UploadAndGalleryBar({
   shaderSettings,
   onChangeShaderSettings,
   onCaptureScreenshot,
+  engineLabel,
   onSnapPreset,
   onOpenExport,
   hasGrid,
@@ -221,6 +223,7 @@ export function UploadAndGalleryBar({
           onChange={onChangeShaderSettings}
           onCaptureScreenshot={onCaptureScreenshot}
           disabled={!hasGrid}
+          engineLabel={engineLabel}
         />
 
         <button

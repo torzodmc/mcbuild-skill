@@ -313,8 +313,8 @@ export class ShaderSceneRenderer {
         if (hasWater) this.hasWater = true;
         if (isFinal) {
           this.activeMeshJob = null;
+          this.shadowDirty = true;
         }
-        this.shadowDirty = true;
         onChunkReady?.();
       },
       onProgress,
