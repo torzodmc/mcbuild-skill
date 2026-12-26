@@ -428,11 +428,10 @@ function createDenseSampler(
     if (y > minY) tryPush(x, y - 1, z, cur - strideY);
   }
 
-  // 2. RGB Block light BFS (stored in Uint8Array[total * 3] for compact memory & max channel blend)
+  // 2. RGB Block light BFS using typed Int32Array queue (zero JS array reallocation / GC churn)
   const blockRgb = new Uint8Array(total * 3);
-  const qx: number[] = [];
-  const qy: number[] = [];
-  const qz: number[] = [];
+  const blockQ = new Int32Array(Math.min(total * 2, 4_000_000));
+  let qTail = 0;
 
   volume.forEachNonAir((x, y, z) => {
     if (!inVisible(x, y, z)) return;
@@ -442,7 +441,8 @@ function createDenseSampler(
     const r = Math.min(255, Math.round((lvl / 15) * emitColorMask[pIdx * 3] * 255));
     const g = Math.min(255, Math.round((lvl / 15) * emitColorMask[pIdx * 3 + 1] * 255));
     const b = Math.min(255, Math.round((lvl / 15) * emitColorMask[pIdx * 3 + 2] * 255));
-    const o = idxOf(x, y, z) * 3;
+    const idx = idxOf(x, y, z);
+    const o = idx * 3;
     let pushed = false;
     if (r > blockRgb[o]) {
       blockRgb[o] = r;
@@ -456,41 +456,29 @@ function createDenseSampler(
       blockRgb[o + 2] = b;
       pushed = true;
     }
-    if (pushed) {
-      qx.push(x);
-      qy.push(y);
-      qz.push(z);
+    if (pushed && qTail < blockQ.length) {
+      blockQ[qTail++] = idx;
     }
   });
 
-  const dirs: Vec3[] = [
-    [1, 0, 0],
-    [-1, 0, 0],
-    [0, 1, 0],
-    [0, -1, 0],
-    [0, 0, 1],
-    [0, 0, -1],
-  ];
   const stepDecay = Math.round(255 / 15);
   let head = 0;
-  while (head < qx.length) {
-    const x = qx[head];
-    const y = qy[head];
-    const z = qz[head];
-    head++;
-    const o = idxOf(x, y, z) * 3;
+  while (head < qTail) {
+    const cur = blockQ[head++];
+    const o = cur * 3;
     const nr = blockRgb[o] - stepDecay;
     const ng = blockRgb[o + 1] - stepDecay;
     const nb = blockRgb[o + 2] - stepDecay;
     if (nr <= 0 && ng <= 0 && nb <= 0) continue;
 
-    for (const [dx, dy, dz] of dirs) {
-      const nx = x + dx;
-      const ny = y + dy;
-      const nz = z + dz;
-      if (nx < 0 || nx >= sx || ny < minY || ny > maxY || nz < 0 || nz >= sz) continue;
-      if (isBlocked(nx, ny, nz)) continue;
-      const no = idxOf(nx, ny, nz) * 3;
+    const y = Math.floor(cur / strideY);
+    const rem = cur - y * strideY;
+    const z = Math.floor(rem / sx);
+    const x = rem - z * sx;
+
+    const tryLight = (nx: number, ny: number, nz: number, nIdx: number) => {
+      if (isBlocked(nx, ny, nz)) return;
+      const no = nIdx * 3;
       let updated = false;
       if (nr > blockRgb[no]) {
         blockRgb[no] = nr;
@@ -504,12 +492,16 @@ function createDenseSampler(
         blockRgb[no + 2] = nb;
         updated = true;
       }
-      if (updated) {
-        qx.push(nx);
-        qy.push(ny);
-        qz.push(nz);
+      if (updated && qTail < blockQ.length) {
+        blockQ[qTail++] = nIdx;
       }
-    }
+    };
+    if (x + 1 < sx) tryLight(x + 1, y, z, cur + 1);
+    if (x > 0) tryLight(x - 1, y, z, cur - 1);
+    if (z + 1 < sz) tryLight(x, y, z + 1, cur + strideZ);
+    if (z > 0) tryLight(x, y, z - 1, cur - strideZ);
+    if (y + 1 <= maxY) tryLight(x, y + 1, z, cur + strideY);
+    if (y > minY) tryLight(x, y - 1, z, cur - strideY);
   }
 
   return {
@@ -563,9 +555,24 @@ function createSparseSampler(
   emitColorMask: Float32Array,
   getMaterialCode: (x: number, y: number, z: number) => number
 ): VoxelLightingSampler {
-  // Spatial-hash emissives into 16x16x16 buckets + column top heightmap for sky occlusion
-  const buckets = new Map<string, LightSourceEntry[]>();
-  const topHeight = new Map<string, number>();
+  // Zero-string-GC integer spatial hash (16x16x16 buckets) + flat Int16Array heightmap!
+  const [sx, , sz] = volume.size;
+  const buckets = new Map<number, LightSourceEntry[]>();
+  const flatHeightSize = sx * sz;
+  const useFlatHeight = flatHeightSize <= 2_000_000;
+  const flatTopHeight = useFlatHeight ? new Int16Array(flatHeightSize).fill(-1) : null;
+  const mapTopHeight = useFlatHeight ? null : new Map<number, number>();
+
+  // Pack signed/unsigned chunk coords up to 1024x1024x1024 cleanly inside 24 bits (0..63 per axis)
+  const bucketKey = (cx: number, cy: number, cz: number): number =>
+    ((cy + 2) << 14) | ((cz + 2) << 7) | (cx + 2);
+  const colKey = (x: number, z: number): number => (z << 12) | x;
+
+  const getRoofY = (x: number, z: number): number => {
+    if (x < 0 || x >= sx || z < 0 || z >= sz) return -1;
+    if (flatTopHeight) return flatTopHeight[x + z * sx];
+    return mapTopHeight!.get(colKey(x, z)) ?? -1;
+  };
 
   const collect = (x: number, y: number, z: number) => {
     if (!inVisible(x, y, z)) return;
@@ -573,17 +580,19 @@ function createSparseSampler(
     if (pIdx <= 0) return;
 
     if (opaqueLightMask[pIdx]) {
-      const hk = `${x},${z}`;
-      const prev = topHeight.get(hk);
-      if (prev === undefined || y > prev) topHeight.set(hk, y);
+      if (flatTopHeight) {
+        const hi = x + z * sx;
+        if (y > flatTopHeight[hi]) flatTopHeight[hi] = y;
+      } else {
+        const hk = colKey(x, z);
+        const prev = mapTopHeight!.get(hk);
+        if (prev === undefined || y > prev) mapTopHeight!.set(hk, y);
+      }
     }
 
     const lvl = emitLevelMask[pIdx];
     if (lvl > 0) {
-      const bx = x >> 4;
-      const by = y >> 4;
-      const bz = z >> 4;
-      const bk = `${bx},${by},${bz}`;
+      const bk = bucketKey(x >> 4, y >> 4, z >> 4);
       let list = buckets.get(bk);
       if (!list) {
         list = [];
@@ -620,9 +629,12 @@ function createSparseSampler(
     volume.forEachNonAir(collect);
   }
 
+  const hasAnyEmissives = buckets.size > 0;
+
   return {
     isDense: false,
     sampleBlockLight(x: number, y: number, z: number): [number, number, number] {
+      if (!hasAnyEmissives) return [0, 0, 0];
       const ix = Math.floor(x);
       const iy = Math.floor(y);
       const iz = Math.floor(z);
@@ -633,17 +645,27 @@ function createSparseSampler(
       let mg = 0;
       let mb = 0;
       for (let dz = -1; dz <= 1; dz++) {
+        const ncz = cz + dz;
+        if (ncz < -1) continue;
         for (let dy = -1; dy <= 1; dy++) {
+          const ncy = cy + dy;
+          if (ncy < -1) continue;
           for (let dx = -1; dx <= 1; dx++) {
-            const list = buckets.get(`${cx + dx},${cy + dy},${cz + dz}`);
+            const ncx = cx + dx;
+            if (ncx < -1) continue;
+            const list = buckets.get(bucketKey(ncx, ncy, ncz));
             if (!list) continue;
-            for (const src of list) {
+            for (let i = 0; i < list.length; i++) {
+              const src = list[i];
               const dist = Math.abs(ix - src.x) + Math.abs(iy - src.y) + Math.abs(iz - src.z);
               if (dist >= src.level) continue;
               const f = (src.level - dist) / 15;
-              if (f * src.r > mr) mr = f * src.r;
-              if (f * src.g > mg) mg = f * src.g;
-              if (f * src.b > mb) mb = f * src.b;
+              const fr = f * src.r;
+              const fg = f * src.g;
+              const fb = f * src.b;
+              if (fr > mr) mr = fr;
+              if (fg > mg) mg = fg;
+              if (fb > mb) mb = fb;
             }
           }
         }
@@ -655,19 +677,14 @@ function createSparseSampler(
       const iy = Math.floor(y);
       const iz = Math.floor(z);
       if (iy > maxY) return 1.0;
-      const roof = topHeight.get(`${ix},${iz}`);
-      if (roof === undefined || iy >= roof) return 1.0;
+      const roof = getRoofY(ix, iz);
+      if (roof < 0 || iy >= roof) return 1.0;
       // Check neighboring open sky columns for bounce near doorways/windows
       let openNeighbors = 0;
-      for (const [dx, dz] of [
-        [1, 0],
-        [-1, 0],
-        [0, 1],
-        [0, -1],
-      ]) {
-        const nr = topHeight.get(`${ix + dx},${iz + dz}`);
-        if (nr === undefined || iy >= nr) openNeighbors++;
-      }
+      if (getRoofY(ix + 1, iz) < 0 || iy >= getRoofY(ix + 1, iz)) openNeighbors++;
+      if (getRoofY(ix - 1, iz) < 0 || iy >= getRoofY(ix - 1, iz)) openNeighbors++;
+      if (getRoofY(ix, iz + 1) < 0 || iy >= getRoofY(ix, iz + 1)) openNeighbors++;
+      if (getRoofY(ix, iz - 1) < 0 || iy >= getRoofY(ix, iz - 1)) openNeighbors++;
       return openNeighbors > 0 ? 0.58 + openNeighbors * 0.08 : 0.30;
     },
     sampleCornerAo(bx, by, bz, vx, vy, vz, nx, ny, nz): number {

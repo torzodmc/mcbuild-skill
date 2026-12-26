@@ -260,7 +260,10 @@ Craft each unique module (`16–96` blocks, max `[256, 256, 256]`) as a **self-c
 | 5 | **Flush / Paper-Thin Roofs** (roof stops right at the wall edge) | Always set `overhang >= 1`, contrast roof color against walls, add `backingBlock` + `soffitTrimBlock`, and break long ridges with dormers, gables, or chimneys. |
 | 6 | **Floating / Unanchored Bases** (wood or plaster touching grass directly) | Ground every building with a **heavier, darker stone plinth** (1–2+ blocks tall) plus clustered weathering near ground contact. |
 | 7 | **Torch-Grid Spam** (flat torches every 3 blocks on walls) | Use **Three-Layer Lighting**: hidden ambient glow + hanging `lantern` on `chain` / desk `candle`s + warm fireplace/accent contrast. |
-| 8 | **Void Placement** (isolated structures on flat sterile grass) | Blend `sitePasses` plazas/roads with **curved mixed paths**, courtyards, fountains, custom `azalea_leaves` bushes, and low retaining curbs. |
+| 8 | **Void Placement & Popping Paths** (isolated structures, or roads accidentally stacked 1 block too high at `$groundY + 1`) | Lock `$groundY` in global `vars`: **roads & paths ALWAYS replace blocks AT `y = $groundY`** (flush with courtyard grass!), never popped on top. Step up ONLY at intentional stairs/bridges. |
+| 9 | **Blank Gradient Walls** (nice gradient, zero windows or wall architecture) | **Max 4–5 Block Unbroken Span Rule:** Gradient is the canvas, NOT the decoration — break every 4–5 wall blocks with recessed framed windows, pilasters/buttresses, storey moldings, arched niches, lanterns, or ivy! |
+| 10 | **Empty Box Interiors (1 Bed + 2 Chests)** | Build **5-Layer Lived-In Rooms** (ceiling beams, wall wainscoting/shelves, floor inlays/rugs, 2–3 curated furniture vignettes, clear 2-wide walkway) whenever furnishing keeps/houses/halls! |
+| 11 | **Awkward Empty Hollow Roof Caverns** | On tall/multi-story buildings, **cap the top floor with a finished flat/beamed ceiling** leaving the decorative roof cavity cleanly sealed — OR in vaulted great halls, add exposed timber trusses + chandeliers every 3–4 blocks! |
 
 ### 4.2 Core Design System: 60-30-10, Parent/Child Texturing & Gradients
 - **60% Dominant Body:** Walls and primary massing across the complex.
@@ -416,6 +419,12 @@ Craft each unique module (`16–96` blocks, max `[256, 256, 256]`) as a **self-c
 - **Organic Courtyards & Paths:** `scatter` (`density: 0.35–0.55`) mixing `coarse_dirt` / `rooted_dirt` / `cobblestone`, asymmetric `azalea_leaves` + `flowering_azalea_leaves` corner clusters.
 - **Interior Ceilings & Floors:** Exposed `$frame`/stair beams, bordered inlays/carpets, purposeful `bookshelf`/`chiseled_bookshelf`/`lectern`/`barrel`/`flower_pot` clusters.
 
+### 4.5b Deep Interior Craft, Wall Breaks, Flush Paths & Finished Roofs
+- **Strict Global Ground-Datum & Flush Paths (Zero Popping Y-Levels!):** Lock global `$groundY` in `<slug>.mcassembly.json` `vars` (and mirror explicit `groundY`, `plinthTopY`, `floor1Y`, `floor2Y`, `roofBaseY` inside every building module). Courtyard roads, plazas, and paths (`dirt_path`, `coarse_dirt`, `rooted_dirt`, `cobblestone`, `andesite`) **MUST REPLACE terrain blocks AT `y = $groundY`** (flush with surrounding grass — NEVER stacked on top at `$groundY + 1`!). Step up ONLY at intentional porch stairs/bridges!
+- **No-Blank-Gradient-Wall Rule (Max 4–5 Blocks Unbroken!):** Gradient texturing is ONLY the canvas! Break every 4–5 blocks of exterior wall across every building & curtain bay with framed recessed windows (sill + lintel + shutters + flower box), horizontal storey-divider moldings, protruding `+1` pilasters/buttresses, arched alcoves/arrow slits, banners, lantern sconces, balconies, or climbing foliage.
+- **5-Layer Lived-In Interiors (Never Just 1 Bed & 2 Chests in a Box):** Whenever furnishing interior rooms/halls (zero forced linter quotas for intentional empty shells): (1) reserve a clear 2-wide traffic walkway first; (2) add exposed ceiling beams every 3–4 blocks + hanging `chain` & `lantern` chandeliers; (3) layer two-tone wainscoting + recessed `bookshelf`/`chiseled_bookshelf`/backward `barrel` cabinetry + stair shelves with `flower_pot` & lit `candle`s; (4) frame floors with border inlays & `*_carpet` zone rugs; (5) build 2–3 distinct furniture vignettes per room (hearth `campfire` + stair sofa + coffee table; kitchen/tavern `barrel` counters + `cauldron` sink + `lever` faucet + `smoker` stove; royal quarters canopy `bed` + nightstands + wardrobe + `stairs`/`sign`/`lectern` desk; study/throne dais + banners + corner `fence`/`azalea_leaves` plants) and subdivide wide halls (`> 10` blocks) with interior `arch` frames/columns!
+- **Finished Ceilings & Clean Roof Volumes on Tall Buildings:** Cap top habitable floors of tall towers/keeps/buildings with a clean flat/beamed ceiling so decorative steep roofs/spires stay cleanly sealed off (no awkward empty hollow attic voids!). In grand vaulted halls/cathedrals, frame exposed timber roof trusses/beams + chandeliers every 3–4 blocks. Only run stairs into an attic if it is genuinely furnished as a cozy loft/library/observatory.
+
 ### 4.6 Eight-Point Visual Beauty Self-Critique Rubric
 When inspecting module PNGs, `_wireframe.png`, `<slug>_preview.png`, and `_focus_*.png` crops, honestly check:
 1. **Silhouette:** Dynamic skyline with stepped wing/tower heights — not uniform boxes?
@@ -426,6 +435,8 @@ When inspecting module PNGs, `_wireframe.png`, `<slug>_preview.png`, and `_focus
 6. **Grounded Plinth:** Heavy anchored bases tied cleanly to courtyard paving & terrain?
 7. **Lighting Atmosphere:** Layered warm/cool fixtures inside halls, gatehouses, towers, and bridges?
 8. **Focal Point:** Clear hero landmark (keep/gatehouse/spire) drawing the eye first?
+9. **No Blank Walls & Flush Paths:** Architectural break every 4–5 wall blocks, and `sitePasses`/courtyard paths strictly flush at `$groundY` (zero 1-block Y-pop bugs)?
+10. **Lived-In Interiors & Finished Ceilings:** 5-layer furnished rooms (beams, shelving, rugs, vignettes) and cleanly capped or timber-trussed roofs (zero hollow roof voids)?
 **If any 2+ items feel weak**, refine those specific modules/passes, re-run `check` / `render --focus`, and re-inspect before delivering!
 
 ### 4.7 Quick "Never Do This" List

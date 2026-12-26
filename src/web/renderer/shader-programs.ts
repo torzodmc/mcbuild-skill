@@ -339,11 +339,15 @@ export const VOXEL_FS = `
       vec3 ambient = mix(uAmbientGround, uAmbientSky, hemi) * uAmbientIntensity * (0.28 + 0.72 * vSkyLight) * faceShape;
 
       // Colored local block light (lanterns, torches, soul fire, froglights, lava)
-      vec3 blockCurve = vBlockLight * vBlockLight * 0.45 + vBlockLight * 0.85;
+      vec3 blockCurve = vBlockLight * vBlockLight * 0.35 + vBlockLight * 0.78;
       vec3 blockGlow = blockCurve * uBlockLightBoost;
 
       float ao = mix(1.0, vAo, isGlass ? 0.25 : 0.92);
-      outColor = albedo * ((ambient + direct) * ao + blockGlow * (0.72 + 0.28 * ao));
+      // Softly compress non-emissive peak irradiance so bright white blocks (calcite/quartz/snow)
+      // stay crisp and clean without ever triggering emissive bloom glow!
+      vec3 lit = (ambient + direct) * ao + blockGlow * (0.72 + 0.28 * ao);
+      lit = lit / (vec3(1.0) + max(lit - vec3(0.92), vec3(0.0)) * 0.65);
+      outColor = albedo * min(lit, vec3(1.16));
 
       if (isGlass) {
         vec3 halfVec = normalize(sunDir + viewDir);
@@ -443,5 +447,50 @@ export const COMPOSITE_FS = `
     col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));
     col += vec3((ign(gl_FragCoord.xy) - 0.5) / 255.0);
     gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+  }
+`;
+
+export const FLAT_VS = `
+  attribute vec4 vertPos;
+  attribute vec2 texCoord;
+  attribute vec4 texLimit;
+  attribute vec3 vertColor;
+  attribute vec3 normal;
+
+  uniform mat4 mView;
+  uniform mat4 mProj;
+
+  varying highp vec2 vTexCoord;
+  varying highp vec4 vTexLimit;
+  varying highp vec3 vTintColor;
+  varying highp float vLighting;
+
+  void main(void) {
+    gl_Position = mProj * mView * vertPos;
+    vTexCoord = texCoord;
+    vTexLimit = texLimit;
+    vTintColor = vertColor;
+    vLighting = normal.y * 0.2 + abs(normal.z) * 0.1 + 0.8;
+  }
+`;
+
+export const FLAT_FS = `
+  precision highp float;
+  varying highp vec2 vTexCoord;
+  varying highp vec4 vTexLimit;
+  varying highp vec3 vTintColor;
+  varying highp float vLighting;
+
+  uniform sampler2D sampler;
+  uniform highp float pixelSize;
+
+  void main(void) {
+    vec4 texColor = texture2D(sampler, clamp(
+      vTexCoord,
+      vTexLimit.xy + vec2(0.5, 0.5) * pixelSize,
+      vTexLimit.zw - vec2(0.5, 0.5) * pixelSize
+    ));
+    if (texColor.a < 0.01) discard;
+    gl_FragColor = vec4(texColor.rgb * vTintColor * vLighting, texColor.a);
   }
 `;

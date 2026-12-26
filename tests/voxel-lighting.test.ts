@@ -1,6 +1,9 @@
+import { Identifier } from 'deepslate';
 import { describe, expect, it } from 'vitest';
+import { isFullSolidCube } from '../src/core/compiler/auto-state.ts';
 import { VoxelGrid } from '../src/core/voxel-grid.ts';
 import { SparseChunkGrid } from '../src/core/sparse-grid.ts';
+import { getBlockFlagsForRender } from '../src/web/renderer/tint-colors.ts';
 import {
   MATERIAL_EMISSIVE,
   MATERIAL_FOLIAGE,
@@ -114,7 +117,7 @@ describe('Voxel Shader Lighting & Presets', () => {
     expect(soul[2]).toBeGreaterThan(ochre[2]);
   });
 
-  it('provides valid normalized sun directions for every shader preset', () => {
+  it('provides valid normalized sun directions and non-blinding bloom thresholds for every shader preset', () => {
     expect(SHADER_PRESET_ORDER).toContain('golden_hour');
     expect(SHADER_PRESET_ORDER).toContain('studio_flat');
     for (const id of SHADER_PRESET_ORDER) {
@@ -122,6 +125,38 @@ describe('Voxel Shader Lighting & Presets', () => {
       const [sx, sy, sz] = computeSunDirection(cfg, 0, 0);
       expect(Math.hypot(sx, sy, sz)).toBeCloseTo(1.0, 5);
       expect(sy).toBeGreaterThan(0);
+      if (!cfg.isFlat && id !== 'moonlight') {
+        expect(cfg.bloomThreshold).toBeGreaterThanOrEqual(1.2);
+      }
     }
+  });
+
+  it('never marks flowers, potted plants, grates, or carpets as full opaque cubes (prevents void holes under flowers)', () => {
+    const nonSolidBlocks = [
+      'poppy',
+      'dandelion',
+      'cornflower',
+      'red_tulip',
+      'open_eyeblossom',
+      'closed_eyeblossom',
+      'potted_poppy',
+      'potted_azalea_bush',
+      'azalea',
+      'flowering_azalea',
+      'short_grass',
+      'pale_hanging_moss',
+      'moss_carpet',
+      'pale_moss_carpet',
+      'copper_grate',
+      'oxidized_copper_grate',
+      'campfire',
+      'snow',
+    ];
+    for (const name of nonSolidBlocks) {
+      expect(isFullSolidCube({ name: `minecraft:${name}`, properties: {} })).toBe(false);
+      expect(getBlockFlagsForRender(Identifier.create(name)).opaque).toBe(false);
+    }
+    expect(isFullSolidCube({ name: 'minecraft:grass_block', properties: {} })).toBe(true);
+    expect(getBlockFlagsForRender(Identifier.create('grass_block')).opaque).toBe(true);
   });
 });

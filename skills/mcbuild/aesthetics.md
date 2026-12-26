@@ -17,7 +17,10 @@ This skill turns structurally valid blueprints into **jaw-dropping, cohesive Min
 | 5 | **Flush / Paper-Thin Roofs** (roof stops right at the wall edge) | Always set `overhang >= 1`, contrast roof color against walls, add `backingBlock` + `soffitTrimBlock`, and break long ridges with dormers, gables, or chimneys. |
 | 6 | **Floating / Unanchored Bases** (wood or plaster touching grass directly) | Ground every build with a **heavier, darker stone plinth** (1–2+ blocks tall) plus clustered weathering near ground contact. |
 | 7 | **Torch-Grid Spam** (flat torches every 3 blocks on walls) | Use **Three-Layer Lighting**: hidden ambient glow + hanging `lantern` on `chain` / desk `candle`s + warm fireplace/accent contrast. |
-| 8 | **Void Placement** (isolated house on flat sterile grass) | Blend ground contact with **curved mixed paths**, window flower boxes, custom `azalea_leaves` bush clusters, and low retaining curbs. |
+| 8 | **Void Placement & Popping Paths** (isolated house on flat grass, or paths accidentally stacked 1 block too high at `$groundY + 1`) | Lock `$groundY` in `vars`: **paths ALWAYS replace blocks AT `y = $groundY`** (flush with grass!), never popped on top. Step up ONLY at intentional porch stairs. |
+| 9 | **Blank Gradient Walls** (nice stone/plaster gradient, zero windows or wall architecture) | **Max 4–5 Block Unbroken Span Rule:** Gradient is the canvas, NOT the decoration — add recessed framed windows, pilasters, storey moldings, alcoves, lanterns, or ivy every 4–5 blocks! |
+| 10 | **Empty Box Interiors (1 Bed + 2 Chests)** | Build **5-Layer Lived-In Rooms** (ceiling beams, wall wainscoting/shelves, floor inlays/rugs, 2–3 curated furniture vignettes, clear 2-wide walkway) whenever furnishing an interior! |
+| 11 | **Awkward Empty Hollow Roof Caverns** | On tall/multi-story builds, **cap the top floor with a finished flat/beamed ceiling** leaving the decorative roof cavity cleanly sealed — OR in vaulted halls, add exposed timber trusses + chandeliers every 3–4 blocks! |
 
 ---
 
@@ -239,6 +242,44 @@ Never use straight horizontal stripes—feather transitions organically using `s
 
 ---
 
+## 5.5 Deep Interior Craft, Wall Articulation, Ground-Datum Paths & Finished Roofs
+
+### A. Strict Ground-Datum & Flush-Path Discipline (Zero Messed-Up Y-Levels!)
+Before writing any ops, define an explicit **Y-Elevation Table inside `vars`**:
+```json
+"vars": { "groundY": 0, "plinthTopY": 1, "floor1Y": 2, "floor2Y": 7, "roofBaseY": 12 }
+```
+- **Flush Paths Rule:** Walkways, garden paths, roads, and courtyards (`dirt_path`, `coarse_dirt`, `rooted_dirt`, `cobblestone`, `andesite`, `gravel`) **MUST REPLACE the terrain AT `y = $groundY`** (identical Y to surrounding `grass_block` — NEVER placed on top at `y = $groundY + 1`!).
+- **Clean Stoop Steps Only:** Only deliberate front-door porch stairs/slabs step up cleanly from `$groundY` to `$floor1Y`. Never let a path randomly jump 1 block higher as it approaches a building!
+
+### B. The No-Blank-Gradient-Wall Rule (Max 4–5 Blocks Unbroken!)
+Gradient texturing is ONLY the **background canvas**, NEVER a substitute for architectural features:
+- Never let any exterior wall run more than **4–5 blocks** without an architectural break:
+  - **Framed Recessed Window:** Carve `air`, inset `glass_pane` `-1` deep, upside-down stair sill, stair/slab lintel, open trapdoor shutters, and under-window flower box (`dirt` + trapdoors + `poppy`/`cornflower`/`azalea_leaves`).
+  - **Storey Divider Band:** Run a continuous horizontal band of slabs, upside-down stairs, or contrasting trim between ground and upper stories.
+  - **Vertical Pilasters & Buttresses:** Step corner & bay columns (`stripped_*_log` or stone walls) `+1` block outward every 4–5 blocks.
+  - **Wall Breaks for Windowless Sides:** Arched stone niches/alcoves, chimney breasts, hanging `lantern` sconces on fences/trapdoors, balconies, or climbing `azalea_leaves` / `vine` trellises.
+
+### C. Lived-In 5-Layer Interiors (Never Just "1 Bed & 2 Chests in a Square Box")
+Whenever the user wants an interior (still respecting zero forced linter quotas for intentional empty shells):
+1. **Map a Clear 2-Wide Walkway First** connecting every doorway & staircase so rooms stay walkable and airy.
+2. **Ceiling Layer:** Run exposed stripped-log beams every 3–4 blocks across the ceiling, add upside-down stair cornice edges, and hang `chain` + `lantern[hanging=true]` chandeliers over focal areas.
+3. **Two-Tone Wall Layer & Shelving:** Use wainscoting (darker wood/stone bottom 1–2 rows capped with stairs/slabs, lighter wall above), interior corner pillars, recessed `bookshelf` + `chiseled_bookshelf` + backward `barrel` cabinets, and upside-down stair wall shelves topped with `flower_pot`s and lit `candle`s.
+4. **Floor Inlays & Zone Rugs:** Frame plank floors with a contrasting border (`stripped_*_log` or darker planks) and anchor each furniture grouping on a patterned `*_carpet` rug.
+5. **Curated Room Vignettes (2–3 Distinct Story Zones Per Room, Plus Corner Anchors & Greenery):**
+   - *Living / Hearth:* Recessed stone fireplace (`campfire` behind `iron_bars`), L-shaped stair sofa with banner/slab cushions, fence+slab/trapdoor coffee table over rug, tall corner plant (`fence` + `azalea_leaves`).
+   - *Kitchen / Tavern:* L-counter (`barrel` + `stripped_*_log` + trapdoor cabinets), `cauldron` sink with `lever`/`tripwire_hook` faucet, stove (`smoker`/`furnace` + iron pressure plate), hanging shelf with pots & lanterns.
+   - *Bedroom / Quarters:* Framed/canopy `bed` with side nightstands (`barrel`/`slab` + `lantern` or `candle[lit=true,candles=2]`), patterned carpet rug, recessed wardrobe (`bookshelf` + `chest` + trapdoor doors), writing desk (`stairs` chair + `sign` armrests + `lectern`/`flower_pot`).
+   - *Study / Library / Alchemist:* Floor-to-ceiling `bookshelf` + `chiseled_bookshelf` alcoves, `enchanting_table` or `brewing_stand` worktable, `lectern` reading corner, `decorated_pot` & potted greenery.
+   - *Large Halls (`> 10` blocks wide):* Divide into inviting bays using interior `arch` frames, pillars, or partial half-walls instead of leaving one sterile empty square!
+
+### D. Finished Ceilings & Clean Roof Volumes on Tall Buildings
+- **Default for Tall / Multi-Story Buildings:** Cap the top habitable floor with a **clean finished flat or beamed ceiling**, keeping the steep pitched roof or decorative spire cavity above **cleanly sealed off** — never leave an awkward empty hollow attic void accessible to the player!
+- **For Grand Vaulted Halls (Cathedrals / Great Halls / Barns):** If keeping the roof open overhead, finish the underside with **exposed timber roof trusses / arched cross-beams every 3–4 blocks + hanging chain chandeliers** so looking upward feels architectural and intentional.
+- **Accessible Attics:** Only run stairs up into a roof loft if you actually furnish it purposefully (cozy library loft, observatory, map room, or detailed storage nook).
+
+---
+
 ## 6. Eight-Point Visual Beauty Self-Critique Rubric (`read_file` on PNGs)
 
 Whenever you inspect `<slug>_preview.png` (and any opt-in `snap` PNGs), grade these 8 questions honestly before delivering:
@@ -250,6 +291,8 @@ Whenever you inspect `<slug>_preview.png` (and any opt-in `snap` PNGs), grade th
 6. **Grounded Plinth:** Does the build sit firmly on a heavier foundation visually tied to the terrain/path?
 7. **Lighting Atmosphere:** Are interiors and porches warmly/intentionally lit with layered fixtures instead of dark pockets or flat torch grids?
 8. **Focal Point & Storytelling:** Does the eye immediately know where the main entrance/hero feature is?
+9. **No Blank Walls & Flush Paths:** Does every wall break at least every 4–5 blocks (windows/pilasters/trim), and are exterior paths flush at `$groundY` with zero 1-block Y-pop bugs?
+10. **Lived-In Interiors & Finished Ceilings:** Do furnished rooms have 5-layer depth (beams, shelving/wainscoting, rugs, multi-piece vignettes) and clean ceilings instead of hollow boxes or empty roof caverns?
 
 **If any 2+ items feel weak**, refine those specific zones/passes, re-run `mcbuild check`, and re-inspect `<slug>_preview.png` before handing off!
 

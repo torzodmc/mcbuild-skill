@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { BuildStats, LintIssue, ResolvedZone, Vec3, VoxelVolume } from '../core/types.ts';
 import type { BlockRegistry } from '../core/registry/block-registry.ts';
 import { parseBuildBlueprint, type BuildBlueprint } from '../core/schema.ts';
@@ -158,6 +158,8 @@ export function App() {
 
   const [cameraMode, setCameraMode] = useState<CameraMode>('orbit');
   const [showGrid, setShowGrid] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const viewportHostRef = useRef<HTMLDivElement | null>(null);
   const [shaderSettings, setShaderSettings] = useState<ShaderSettings>(() =>
     loadSavedShaderSettings()
   );
@@ -166,6 +168,41 @@ export function App() {
   const updateShaderSettings = useCallback((next: ShaderSettings) => {
     setShaderSettings(next);
     saveShaderSettings(next);
+  }, []);
+
+  const toggleFullscreen = useCallback(() => {
+    const host = viewportHostRef.current;
+    if (!isFullscreen) {
+      setIsFullscreen(true);
+      try {
+        if (host && document.fullscreenElement !== host) {
+          const p = host.requestFullscreen?.();
+          if (p && typeof p.catch === 'function') p.catch(() => {});
+        }
+      } catch {
+        // Zen fullscreen layout stays active even if native Fullscreen API is blocked
+      }
+    } else {
+      setIsFullscreen(false);
+      try {
+        if (document.fullscreenElement) {
+          const p = document.exitFullscreen?.();
+          if (p && typeof p.catch === 'function') p.catch(() => {});
+        }
+      } catch {
+        // Ignore
+      }
+    }
+  }, [isFullscreen]);
+
+  useEffect(() => {
+    const onFsChange = () => {
+      if (!document.fullscreenElement) {
+        setIsFullscreen(false);
+      }
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
   useEffect(() => {
@@ -180,11 +217,14 @@ export function App() {
           saveShaderSettings(next);
           return next;
         });
+      } else if (e.code === 'KeyF' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        toggleFullscreen();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [toggleFullscreen]);
   const [presetRequest, setPresetRequest] = useState<{
     preset: CameraPreset;
     seq: number;
@@ -238,6 +278,21 @@ export function App() {
     compiledAssembly && activeWingId
       ? compiledAssembly.placements.find((p) => p.id === activeWingId) ?? null
       : null;
+
+  const handleToggleCameraMode = useCallback(
+    (mode: CameraMode) => {
+      setCameraMode(mode);
+      if (ctrl) {
+        ctrl.setCameraMode(mode);
+        if (mode === 'walk' || mode === 'fly') {
+          ctrl.requestPointerLock();
+        } else {
+          ctrl.exitPointerLock();
+        }
+      }
+    },
+    [ctrl]
+  );
 
   const handleCaptureScreenshot = useCallback(() => {
     if (!ctrl) return;
@@ -646,23 +701,25 @@ export function App() {
         if (file) handleUploadFile(file);
       }}
     >
-      <UploadAndGalleryBar
-        buildName={activeMeta.name}
-        selectedSampleId={selectedSampleId}
-        onSelectSample={(sample) => bundle && loadSample(sample, bundle)}
-        onUploadFile={handleUploadFile}
-        cameraMode={cameraMode}
-        onToggleCameraMode={setCameraMode}
-        showGrid={showGrid}
-        onToggleGrid={() => setShowGrid((g) => !g)}
-        shaderSettings={shaderSettings}
-        onChangeShaderSettings={updateShaderSettings}
-        onCaptureScreenshot={handleCaptureScreenshot}
-        onSnapPreset={(preset) => setPresetRequest((prev) => ({ preset, seq: (prev?.seq ?? 0) + 1 }))}
-        onOpenExport={() => setExportOpen(true)}
-        hasGrid={Boolean(activeGrid)}
-        liveStatus={liveStatus}
-      />
+      {!isFullscreen && (
+        <UploadAndGalleryBar
+          buildName={activeMeta.name}
+          selectedSampleId={selectedSampleId}
+          onSelectSample={(sample) => bundle && loadSample(sample, bundle)}
+          onUploadFile={handleUploadFile}
+          cameraMode={cameraMode}
+          onToggleCameraMode={handleToggleCameraMode}
+          showGrid={showGrid}
+          onToggleGrid={() => setShowGrid((g) => !g)}
+          shaderSettings={shaderSettings}
+          onChangeShaderSettings={updateShaderSettings}
+          onCaptureScreenshot={handleCaptureScreenshot}
+          onSnapPreset={(preset) => setPresetRequest((prev) => ({ preset, seq: (prev?.seq ?? 0) + 1 }))}
+          onOpenExport={() => setExportOpen(true)}
+          hasGrid={Boolean(activeGrid)}
+          liveStatus={liveStatus}
+        />
+      )}
 
       {compileError && (
         <div
@@ -695,7 +752,10 @@ export function App() {
       )}
 
       <main className="relative flex flex-1 flex-col lg:flex-row min-h-0">
-        <div className="relative flex-1 min-h-[280px] lg:min-h-0">
+        <div
+          ref={viewportHostRef}
+          className="relative flex-1 min-h-[280px] lg:min-h-0 bg-[#0e141f]"
+        >
           {!bundle && (
             <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-950/90 text-xs text-slate-300">
               Loading Minecraft 1.21.4 block models &amp; texture atlas...
@@ -710,6 +770,11 @@ export function App() {
             showGrid={showGrid}
             shaderSettings={shaderSettings}
             cameraMode={cameraMode}
+            isFullscreen={isFullscreen}
+            onToggleFullscreen={toggleFullscreen}
+            onToggleCameraMode={handleToggleCameraMode}
+            onChangeShaderSettings={updateShaderSettings}
+            onCaptureScreenshot={handleCaptureScreenshot}
             highlightPos={highlightPos}
             hoveredHit={hoveredHit}
             selectedHit={selectedHit}
@@ -723,7 +788,7 @@ export function App() {
             buildSeq={buildSeq}
           />
 
-          {compiledAssembly && (
+          {!isFullscreen && compiledAssembly && (
             <div className="absolute top-12 left-3 z-20 flex max-w-[75%] flex-wrap items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900/90 px-2.5 py-1.5 text-[11px] backdrop-blur-md">
               <span className="font-semibold text-emerald-300">
                 Wings ({compiledAssembly.placements.length}):
@@ -766,6 +831,7 @@ export function App() {
                   onClick={() => {
                     setCameraMode('walk');
                     ctrl?.focusBox(selectedWingPlacement.from, selectedWingPlacement.to, true);
+                    ctrl?.requestPointerLock();
                   }}
                   className="ml-1 rounded bg-emerald-500 px-2 py-0.5 font-semibold text-slate-950 hover:bg-emerald-400"
                 >
@@ -775,7 +841,7 @@ export function App() {
             </div>
           )}
 
-          {!compiledAssembly && compiled && roomZonesList.length > 0 && (
+          {!isFullscreen && !compiledAssembly && compiled && roomZonesList.length > 0 && (
             <div className="absolute top-12 left-3 z-20 flex max-w-[75%] flex-wrap items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900/90 px-2.5 py-1.5 text-[11px] backdrop-blur-md">
               <span className="font-semibold text-sky-300">
                 Rooms ({roomZonesList.length}):
@@ -828,6 +894,7 @@ export function App() {
                     setSingleLayerMode(false);
                     setYRange([0, Math.max(0, compiled.grid.size[1] - 1)]);
                     ctrl?.focusBox(selectedRoomZone.from, selectedRoomZone.to, true);
+                    ctrl?.requestPointerLock();
                   }}
                   className="ml-1 rounded bg-emerald-500 px-2 py-0.5 font-semibold text-slate-950 hover:bg-emerald-400"
                 >
@@ -837,7 +904,7 @@ export function App() {
             </div>
           )}
 
-          {activeGrid && (
+          {!isFullscreen && activeGrid && (
             <LayerAndPassControls
               maxGridY={Math.max(0, activeGrid.size[1] - 1)}
               yRange={yRange}
@@ -851,27 +918,29 @@ export function App() {
           )}
         </div>
 
-        <InspectorTabs
-          buildName={activeMeta.name}
-          buildDescription={activeMeta.description}
-          stats={activeStats}
-          issues={activeIssues}
-          jsonSource={jsonSource}
-          compileError={compileError}
-          focusEditorSeq={focusEditorSeq}
-          onChangeJsonSource={setJsonSource}
-          onRecompile={(override) => compileJsonText(override ?? jsonSource)}
-          onFocusVoxel={(pos) => {
-            if (activeGrid) {
-              const maxY = activeGrid.size[1] - 1;
-              if (pos[1] < yRange[0] || pos[1] > yRange[1]) {
-                setSingleLayerMode(false);
-                setYRange([0, maxY]);
+        {!isFullscreen && (
+          <InspectorTabs
+            buildName={activeMeta.name}
+            buildDescription={activeMeta.description}
+            stats={activeStats}
+            issues={activeIssues}
+            jsonSource={jsonSource}
+            compileError={compileError}
+            focusEditorSeq={focusEditorSeq}
+            onChangeJsonSource={setJsonSource}
+            onRecompile={(override) => compileJsonText(override ?? jsonSource)}
+            onFocusVoxel={(pos) => {
+              if (activeGrid) {
+                const maxY = activeGrid.size[1] - 1;
+                if (pos[1] < yRange[0] || pos[1] > yRange[1]) {
+                  setSingleLayerMode(false);
+                  setYRange([0, maxY]);
+                }
               }
-            }
-            setHighlightPos(pos);
-          }}
-        />
+              setHighlightPos(pos);
+            }}
+          />
+        )}
 
         {draggingFile && (
           <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center border-4 border-dashed border-emerald-400 bg-slate-950/80 backdrop-blur-sm">

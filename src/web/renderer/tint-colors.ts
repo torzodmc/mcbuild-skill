@@ -57,6 +57,17 @@ const NON_OPAQUE_EXACT = new Set([
   'ender_chest',
   'ladder',
   'vine',
+  'glow_lichen',
+  'sculk_vein',
+  'pale_hanging_moss',
+  'cave_vines',
+  'cave_vines_plant',
+  'weeping_vines',
+  'weeping_vines_plant',
+  'twisting_vines',
+  'twisting_vines_plant',
+  'hanging_roots',
+  'mangrove_roots',
   'lever',
   'tripwire_hook',
   'tripwire',
@@ -75,6 +86,7 @@ const NON_OPAQUE_EXACT = new Set([
   'cauldron',
   'water_cauldron',
   'lava_cauldron',
+  'powder_snow_cauldron',
   'brewing_stand',
   'enchanting_table',
   'flower_pot',
@@ -84,6 +96,8 @@ const NON_OPAQUE_EXACT = new Set([
   'carrots',
   'potatoes',
   'beetroots',
+  'nether_wart',
+  'cocoa',
   'short_grass',
   'tall_grass',
   'fern',
@@ -119,14 +133,20 @@ const NON_OPAQUE_EXACT = new Set([
   'lily_of_the_valley',
   'wither_rose',
   'torchflower',
+  'open_eyeblossom',
+  'closed_eyeblossom',
   'pink_petals',
   'wildflowers',
+  'leaf_litter',
+  'cactus_flower',
   'bush',
+  'firefly_bush',
   'sunflower',
   'lilac',
   'rose_bush',
   'peony',
   'pitcher_plant',
+  'pitcher_crop',
   'dead_bush',
   'sweet_berry_bush',
   'red_mushroom',
@@ -137,6 +157,14 @@ const NON_OPAQUE_EXACT = new Set([
   'warped_roots',
   'nether_sprouts',
   'lily_pad',
+  'seagrass',
+  'tall_seagrass',
+  'kelp',
+  'kelp_plant',
+  'big_dripleaf',
+  'big_dripleaf_stem',
+  'small_dripleaf',
+  'spore_blossom',
   'bamboo_sapling',
   'amethyst_cluster',
   'large_amethyst_bud',
@@ -147,11 +175,26 @@ const NON_OPAQUE_EXACT = new Set([
   'cake',
   'fire',
   'soul_fire',
+  'cactus',
+  'chorus_plant',
+  'chorus_flower',
+  'dragon_egg',
+  'turtle_egg',
+  'sniffer_egg',
+  'heavy_core',
+  'spawner',
+  'trial_spawner',
+  'vault',
+  'barrier',
+  'light',
+  'structure_void',
   'stone_button',
   'polished_blackstone_button',
   'heavy_weighted_pressure_plate',
   'light_weighted_pressure_plate',
 ]);
+
+const NON_OPAQUE_PREFIXES = ['potted_'];
 
 const NON_OPAQUE_SUFFIXES = [
   '_stairs',
@@ -181,9 +224,24 @@ const NON_OPAQUE_SUFFIXES = [
   '_sapling',
   '_tulip',
   '_orchid',
+  '_grate',
+  '_coral',
+  '_coral_fan',
+  '_coral_wall_fan',
+  '_head',
+  '_skull',
+  '_bud',
+  '_bush',
+  '_mushroom',
+  '_fungus',
+  '_roots',
+  '_campfire',
 ];
 
-export function getBlockFlagsForRender(id: Identifier): BlockFlags {
+export function getBlockFlagsForRender(
+  id: Identifier,
+  fullCubeModelSet?: ReadonlySet<string>
+): BlockFlags {
   const path = id.path;
   const isSemiTransparent =
     SEMI_TRANSPARENT_BLOCKS.has(path) ||
@@ -194,6 +252,17 @@ export function getBlockFlagsForRender(id: Identifier): BlockFlags {
     SELF_CULLING_BLOCKS.has(path) || path.endsWith('_stained_glass');
 
   let isOpaque = !NON_OPAQUE_EXACT.has(path) && !isSemiTransparent;
+  if (isOpaque && fullCubeModelSet && !fullCubeModelSet.has(path)) {
+    isOpaque = false;
+  }
+  if (isOpaque) {
+    for (const pre of NON_OPAQUE_PREFIXES) {
+      if (path.startsWith(pre)) {
+        isOpaque = false;
+        break;
+      }
+    }
+  }
   if (isOpaque) {
     for (const suf of NON_OPAQUE_SUFFIXES) {
       if (path.endsWith(suf)) {

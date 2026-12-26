@@ -11,6 +11,7 @@ import { mat4, vec3, vec4 } from 'gl-matrix';
 import type { CanonicalBlockState, Vec3, VoxelVolume } from '../../core/types.ts';
 import { isFullSolidCube } from '../../core/compiler/auto-state.ts';
 import { isAirName } from '../../core/voxel-grid.ts';
+import type { MeshBuildProgress } from './fast-chunk-mesher.ts';
 import { DEFAULT_SHADER_SETTINGS, type ShaderSettings } from './shader-presets.ts';
 import { ShaderSceneRenderer } from './shader-renderer.ts';
 
@@ -174,10 +175,14 @@ export class ViewportController {
   private dragMoved = false;
   private rafId: number | null = null;
   private lastFrameMs = performance.now();
+  private lastIdleDrawMs = 0;
   private dirtyRender = true;
+  private pointerLocked = false;
   private resizeObserver: ResizeObserver;
   private onHoverCallback?: (hit: RaycastHit | null) => void;
   private onSelectCallback?: (hit: RaycastHit | null) => void;
+  private onPointerLockCallback?: (locked: boolean) => void;
+  private onMeshProgressCallback?: (progress: MeshBuildProgress) => void;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -185,11 +190,15 @@ export class ViewportController {
     callbacks?: {
       onHover?: (hit: RaycastHit | null) => void;
       onSelect?: (hit: RaycastHit | null) => void;
+      onPointerLockChange?: (locked: boolean) => void;
+      onMeshProgress?: (progress: MeshBuildProgress) => void;
     }
   ) {
     this.canvas = canvas;
     this.onHoverCallback = callbacks?.onHover;
     this.onSelectCallback = callbacks?.onSelect;
+    this.onPointerLockCallback = callbacks?.onPointerLockChange;
+    this.onMeshProgressCallback = callbacks?.onMeshProgress;
 
     const gl = canvas.getContext('webgl', { antialias: true, alpha: false, preserveDrawingBuffer: true });
     if (!gl) {
@@ -366,6 +375,9 @@ export class ViewportController {
 
   setCameraMode(mode: CameraMode): void {
     if (this.cameraMode === mode) return;
+    if (mode === 'orbit') {
+      this.exitPointerLock();
+    }
     if (mode === 'walk') {
       this.respawnWalk();
     } else if (mode === 'fly') {
@@ -385,6 +397,30 @@ export class ViewportController {
     }
     this.cameraMode = mode;
     this.dirtyRender = true;
+  }
+
+  requestPointerLock(): void {
+    if (this.cameraMode === 'orbit') return;
+    try {
+      const req = this.canvas.requestPointerLock?.();
+      if (req && typeof (req as unknown as Promise<void>).catch === 'function') {
+        (req as unknown as Promise<void>).catch(() => {
+          // Ignore browsers rejecting pointer lock outside direct gesture
+        });
+      }
+    } catch {
+      // Ignore sandboxed iframe pointer lock restrictions
+    }
+  }
+
+  exitPointerLock(): void {
+    try {
+      if (document.pointerLockElement === this.canvas) {
+        document.exitPointerLock?.();
+      }
+    } catch {
+      // Ignore
+    }
   }
 
   private isWalkPassable(st: { name: string; properties: Record<string, string> }): boolean {
@@ -588,6 +624,30 @@ export class ViewportController {
     const minY = Math.max(0, this.yRange[0]);
     const maxY = Math.min(sy - 1, this.yRange[1]);
 
+    if (this.shaderRenderer) {
+      // Single-pass fast streaming mesher handles BOTH shaders AND Studio Flat (zero double meshing!)
+      const gridSize: BlockPos = [this.grid.size[0], this.grid.size[1], this.grid.size[2]];
+      this.renderer.setStructure({
+        getSize: () => gridSize,
+        getBlocks: () => [],
+        getBlock: () => null,
+      });
+      this.shaderRenderer.setVolume(
+        this.grid,
+        minY,
+        maxY,
+        this.visibleBox,
+        () => {
+          this.dirtyRender = true;
+        },
+        (progress) => {
+          this.onMeshProgressCallback?.(progress);
+        }
+      );
+      this.dirtyRender = true;
+      return;
+    }
+
     const dsPalette: DeepslateBlockState[] = this.grid.palette.map(
       (st) => new DeepslateBlockState(st.name, st.properties)
     );
@@ -599,7 +659,6 @@ export class ViewportController {
       this.visibleBox
     );
     this.renderer.setStructure(provider);
-    this.shaderRenderer?.setStructure(provider, this.grid, minY, maxY, this.visibleBox);
     this.dirtyRender = true;
   }
 
@@ -753,6 +812,20 @@ export class ViewportController {
   }
 
   private onPointerDown = (e: PointerEvent) => {
+    if (this.cameraMode !== 'orbit') {
+      if (e.button === 0 && !this.pointerLocked) {
+        this.requestPointerLock();
+      }
+      if (this.pointerLocked) {
+        // Click while pointer-locked inspects center crosshair block
+        const rect = this.canvas.getBoundingClientRect();
+        const hit = this.raycastBlock(rect.left + rect.width * 0.5, rect.top + rect.height * 0.5);
+        this.highlightPos = hit ? hit.pos : null;
+        this.onSelectCallback?.(hit);
+        this.dirtyRender = true;
+        return;
+      }
+    }
     this.draggingButton = e.button;
     this.lastPointer = { x: e.clientX, y: e.clientY };
     this.dragMoved = false;
@@ -760,6 +833,18 @@ export class ViewportController {
   };
 
   private onPointerMove = (e: PointerEvent) => {
+    // Seamless Minecraft-style free mouse-look in Walk / Fly when pointer-locked (zero click-and-drag!)
+    if (this.pointerLocked && this.cameraMode !== 'orbit') {
+      const mdx = Math.max(-120, Math.min(120, e.movementX || 0));
+      const mdy = Math.max(-120, Math.min(120, e.movementY || 0));
+      if (mdx !== 0 || mdy !== 0) {
+        this.flyYaw -= mdx * 0.0026;
+        this.flyPitch = Math.max(-1.48, Math.min(1.48, this.flyPitch - mdy * 0.0026));
+        this.dirtyRender = true;
+      }
+      return;
+    }
+
     const dx = e.clientX - this.lastPointer.x;
     const dy = e.clientY - this.lastPointer.y;
     this.lastPointer = { x: e.clientX, y: e.clientY };
@@ -781,8 +866,8 @@ export class ViewportController {
           vec3.scaleAndAdd(this.target, this.target, up, dy * scale);
         }
       } else {
-        this.flyYaw -= dx * 0.006;
-        this.flyPitch = Math.max(-1.48, Math.min(1.48, this.flyPitch - dy * 0.006));
+        this.flyYaw -= dx * 0.005;
+        this.flyPitch = Math.max(-1.48, Math.min(1.48, this.flyPitch - dy * 0.005));
       }
       this.dirtyRender = true;
       return;
@@ -803,6 +888,15 @@ export class ViewportController {
       this.dirtyRender = true;
     }
     this.onHoverCallback?.(hit);
+  };
+
+  private onPointerLockChange = () => {
+    const locked = document.pointerLockElement === this.canvas;
+    this.pointerLocked = locked;
+    if (!locked) {
+      this.draggingButton = null;
+    }
+    this.onPointerLockCallback?.(locked);
   };
 
   private onPointerUp = (e: PointerEvent) => {
@@ -837,6 +931,9 @@ export class ViewportController {
   private onKeyDown = (e: KeyboardEvent) => {
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (e.code === 'Space' && this.cameraMode !== 'orbit') {
+      e.preventDefault();
+    }
     this.keysDown.add(e.code);
     if (e.code === 'KeyR') {
       if (this.cameraMode === 'walk') {
@@ -857,6 +954,7 @@ export class ViewportController {
     this.canvas.addEventListener('pointerup', this.onPointerUp);
     this.canvas.addEventListener('wheel', this.onWheel, { passive: false });
     this.canvas.addEventListener('contextmenu', this.onContextMenu);
+    document.addEventListener('pointerlockchange', this.onPointerLockChange);
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
   }
@@ -1005,9 +1103,13 @@ export class ViewportController {
       const animateScene =
         !document.hidden &&
         Boolean(this.shaderRenderer?.needsContinuousAnimation(this.shaderSettings));
-      if (this.dirtyRender || animateScene) {
+      const idleInterval = this.shaderRenderer?.getIdleAnimationIntervalMs() ?? 50;
+      const shouldIdleTick = animateScene && now - this.lastIdleDrawMs >= idleInterval;
+
+      if (this.dirtyRender || shouldIdleTick) {
         this.renderFrame();
         this.dirtyRender = false;
+        this.lastIdleDrawMs = now;
       }
 
       this.rafId = requestAnimationFrame(tick);
@@ -1049,6 +1151,7 @@ export class ViewportController {
   }
 
   dispose(): void {
+    this.exitPointerLock();
     if (this.rafId !== null) cancelAnimationFrame(this.rafId);
     this.shaderRenderer?.dispose();
     this.resizeObserver.disconnect();
@@ -1057,6 +1160,7 @@ export class ViewportController {
     this.canvas.removeEventListener('pointerup', this.onPointerUp);
     this.canvas.removeEventListener('wheel', this.onWheel);
     this.canvas.removeEventListener('contextmenu', this.onContextMenu);
+    document.removeEventListener('pointerlockchange', this.onPointerLockChange);
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
   }

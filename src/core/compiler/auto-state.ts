@@ -6,6 +6,8 @@ import { VoxelGrid, isAirName } from '../voxel-grid.ts';
 
 const HORIZONTAL_DIRS: HorizontalDir[] = ['north', 'east', 'south', 'west'];
 
+const NON_FULL_CUBE_PREFIXES = ['minecraft:potted_'];
+
 const NON_FULL_CUBE_SUFFIXES = [
   '_stairs',
   '_slab',
@@ -27,6 +29,23 @@ const NON_FULL_CUBE_SUFFIXES = [
   '_torch',
   '_candle',
   '_rail',
+  '_grate',
+  '_tulip',
+  '_orchid',
+  '_sapling',
+  '_mushroom',
+  '_fungus',
+  '_roots',
+  '_coral',
+  '_coral_fan',
+  '_coral_wall_fan',
+  '_bud',
+  '_head',
+  '_skull',
+  '_anvil',
+  '_cauldron',
+  '_campfire',
+  '_bush',
 ];
 
 const NON_FULL_CUBES = new Set([
@@ -54,6 +73,7 @@ const NON_FULL_CUBES = new Set([
   'minecraft:enchanting_table',
   'minecraft:brewing_stand',
   'minecraft:flower_pot',
+  'minecraft:decorated_pot',
   'minecraft:bell',
   'minecraft:anvil',
   'minecraft:chipped_anvil',
@@ -65,31 +85,131 @@ const NON_FULL_CUBES = new Set([
   'minecraft:cauldron',
   'minecraft:water_cauldron',
   'minecraft:lava_cauldron',
+  'minecraft:powder_snow_cauldron',
   'minecraft:water',
   'minecraft:lava',
   'minecraft:ladder',
   'minecraft:vine',
+  'minecraft:glow_lichen',
+  'minecraft:sculk_vein',
+  'minecraft:pale_hanging_moss',
+  'minecraft:cave_vines',
+  'minecraft:cave_vines_plant',
+  'minecraft:weeping_vines',
+  'minecraft:weeping_vines_plant',
+  'minecraft:twisting_vines',
+  'minecraft:twisting_vines_plant',
   'minecraft:short_grass',
   'minecraft:tall_grass',
   'minecraft:fern',
+  'minecraft:large_fern',
   'minecraft:sugar_cane',
+  'minecraft:bamboo',
+  'minecraft:bamboo_sapling',
   'minecraft:wheat',
   'minecraft:carrots',
   'minecraft:potatoes',
+  'minecraft:beetroots',
+  'minecraft:nether_wart',
+  'minecraft:cocoa',
   'minecraft:rail',
   'minecraft:powered_rail',
   'minecraft:detector_rail',
   'minecraft:activator_rail',
+  'minecraft:poppy',
+  'minecraft:dandelion',
+  'minecraft:blue_orchid',
+  'minecraft:allium',
+  'minecraft:azure_bluet',
+  'minecraft:oxeye_daisy',
+  'minecraft:cornflower',
+  'minecraft:lily_of_the_valley',
+  'minecraft:wither_rose',
+  'minecraft:torchflower',
+  'minecraft:pitcher_plant',
+  'minecraft:pitcher_crop',
+  'minecraft:sunflower',
+  'minecraft:lilac',
+  'minecraft:peony',
+  'minecraft:open_eyeblossom',
+  'minecraft:closed_eyeblossom',
+  'minecraft:pink_petals',
+  'minecraft:wildflowers',
+  'minecraft:leaf_litter',
+  'minecraft:cactus_flower',
+  'minecraft:bush',
+  'minecraft:firefly_bush',
+  'minecraft:azalea',
+  'minecraft:flowering_azalea',
+  'minecraft:nether_sprouts',
+  'minecraft:lily_pad',
+  'minecraft:seagrass',
+  'minecraft:tall_seagrass',
+  'minecraft:kelp',
+  'minecraft:kelp_plant',
+  'minecraft:sea_pickle',
+  'minecraft:big_dripleaf',
+  'minecraft:big_dripleaf_stem',
+  'minecraft:small_dripleaf',
+  'minecraft:spore_blossom',
+  'minecraft:amethyst_cluster',
+  'minecraft:pointed_dripstone',
+  'minecraft:cobweb',
+  'minecraft:cake',
+  'minecraft:fire',
+  'minecraft:soul_fire',
+  'minecraft:campfire',
+  'minecraft:soul_campfire',
+  'minecraft:snow',
+  'minecraft:end_rod',
+  'minecraft:lightning_rod',
+  'minecraft:conduit',
+  'minecraft:beacon',
+  'minecraft:scaffolding',
+  'minecraft:farmland',
+  'minecraft:dirt_path',
+  'minecraft:cactus',
+  'minecraft:chorus_plant',
+  'minecraft:chorus_flower',
+  'minecraft:dragon_egg',
+  'minecraft:turtle_egg',
+  'minecraft:sniffer_egg',
+  'minecraft:heavy_core',
+  'minecraft:piston_head',
+  'minecraft:moving_piston',
+  'minecraft:spawner',
+  'minecraft:trial_spawner',
+  'minecraft:vault',
 ]);
 
+const fullSolidNameCache = new Map<string, boolean>();
+
 export function isFullSolidCube(state: CanonicalBlockState): boolean {
-  if (isAirName(state.name)) return false;
-  if (state.name.endsWith('_slab')) return state.properties.type === 'double';
-  if (NON_FULL_CUBES.has(state.name)) return false;
-  for (const suf of NON_FULL_CUBE_SUFFIXES) {
-    if (state.name.endsWith(suf)) return false;
+  const name = state.name;
+  if (isAirName(name)) return false;
+  if (name.endsWith('_slab')) return state.properties.type === 'double';
+  const cached = fullSolidNameCache.get(name);
+  if (cached !== undefined) return cached;
+
+  let full = !NON_FULL_CUBES.has(name);
+  if (full) {
+    for (let i = 0; i < NON_FULL_CUBE_PREFIXES.length; i++) {
+      if (name.startsWith(NON_FULL_CUBE_PREFIXES[i])) {
+        full = false;
+        break;
+      }
+    }
   }
-  return true;
+  if (full) {
+    for (let i = 0; i < NON_FULL_CUBE_SUFFIXES.length; i++) {
+      if (name.endsWith(NON_FULL_CUBE_SUFFIXES[i])) {
+        full = false;
+        break;
+      }
+    }
+  }
+  fullSolidNameCache.set(name, full);
+  return full;
 }
 
 function isFence(name: string): boolean {

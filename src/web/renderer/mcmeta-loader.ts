@@ -146,6 +146,67 @@ export function loadDeepslateResources(): Promise<DeepslateResourcesBundle> {
       model.flatten(modelProvider);
     }
 
+    // Derive exact full-cube blocks directly from 1.21.4 block model geometry so NO flower,
+    // plant, pot, carpet, or custom shape can ever mistakenly cull the solid face beneath it.
+    const fullCubeModelSet = new Set<string>();
+    const rawModels = modelsJson as Record<
+      string,
+      { parent?: string; elements?: Array<{ from?: number[]; to?: number[]; faces?: Record<string, unknown> }> }
+    >;
+    const resolveRawElements = (
+      modelId: string,
+      seen = new Set<string>()
+    ): Array<{ from?: number[]; to?: number[]; faces?: Record<string, unknown> }> | null => {
+      const k = modelId.replace(/^minecraft:/, '');
+      if (seen.has(k)) return null;
+      seen.add(k);
+      const m = rawModels[k];
+      if (!m) return null;
+      if (Array.isArray(m.elements)) return m.elements;
+      if (m.parent) return resolveRawElements(m.parent, seen);
+      return null;
+    };
+    const isFullCubeModelId = (modelId: string): boolean => {
+      const els = resolveRawElements(modelId);
+      if (!els || els.length === 0) return false;
+      for (const el of els) {
+        if (
+          el.from &&
+          el.to &&
+          el.from[0] <= 0 &&
+          el.from[1] <= 0 &&
+          el.from[2] <= 0 &&
+          el.to[0] >= 16 &&
+          el.to[1] >= 16 &&
+          el.to[2] >= 16 &&
+          el.faces?.up &&
+          el.faces?.down &&
+          el.faces?.north &&
+          el.faces?.south &&
+          el.faces?.east &&
+          el.faces?.west
+        ) {
+          return true;
+        }
+      }
+      return false;
+    };
+    for (const [blockName, rawDef] of Object.entries(blockDefsJson)) {
+      const def = rawDef as { variants?: Record<string, { model?: string } | Array<{ model?: string }>> };
+      if (!def?.variants) continue;
+      const vals = Object.values(def.variants);
+      if (vals.length === 0) continue;
+      let allFull = true;
+      for (const v of vals) {
+        const first = Array.isArray(v) ? v[0] : v;
+        if (!first?.model || !isFullCubeModelId(first.model)) {
+          allFull = false;
+          break;
+        }
+      }
+      if (allFull) fullCubeModelSet.add(blockName);
+    }
+
     const registry = new BlockRegistry(blocksJson);
 
     const resources: Resources = {
@@ -165,7 +226,7 @@ export function loadDeepslateResources(): Promise<DeepslateResourcesBundle> {
         return textureAtlas.getPixelSize();
       },
       getBlockFlags(id: Identifier) {
-        return getBlockFlagsForRender(id);
+        return getBlockFlagsForRender(id, fullCubeModelSet);
       },
       getBlockProperties(id: Identifier): Record<string, string[]> | null {
         const key = id.path;

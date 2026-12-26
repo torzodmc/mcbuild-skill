@@ -80,15 +80,22 @@ function isAutoStateCandidate(name: string): boolean {
 }
 
 function addSeamNeighborCoords(
-  coords: Vec3[],
+  world: SparseChunkGrid,
+  seamSet: Set<number>,
   wx: number,
   wy: number,
   wz: number
 ): void {
-  coords.push([wx, wy, wz]);
-  coords.push([wx + 1, wy, wz], [wx - 1, wy, wz]);
-  coords.push([wx, wy + 1, wz], [wx, wy - 1, wz]);
-  coords.push([wx, wy, wz + 1], [wx, wy, wz - 1]);
+  const push = (x: number, y: number, z: number) => {
+    if (world.inBounds(x, y, z)) seamSet.add(world.index(x, y, z));
+  };
+  push(wx, wy, wz);
+  push(wx + 1, wy, wz);
+  push(wx - 1, wy, wz);
+  push(wx, wy + 1, wz);
+  push(wx, wy - 1, wz);
+  push(wx, wy, wz + 1);
+  push(wx, wy, wz - 1);
 }
 
 function assembleFromModules(
@@ -139,7 +146,7 @@ function assembleFromModules(
 
   // 3. Allocate sparse 16x16x16 chunk world & run sitePasses directly on it
   const world = new SparseChunkGrid(assembly.meta.size);
-  const seamCoords: Vec3[] = [];
+  const seamIndexSet = new Set<number>();
   const siteExplicitLocks = new Map<number, Set<string>>();
 
   if (assembly.sitePasses.length > 0) {
@@ -151,7 +158,7 @@ function assembleFromModules(
     }
     world.forEachNonAir((x, y, z, st) => {
       if (isAutoStateCandidate(st.name)) {
-        addSeamNeighborCoords(seamCoords, x, y, z);
+        addSeamNeighborCoords(world, seamIndexSet, x, y, z);
       }
     });
     for (const [idx, locks] of siteCtx.explicitLocks.entries()) {
@@ -159,10 +166,14 @@ function assembleFromModules(
     }
   }
 
-  // 4. Expand placements (including repeat) & stamp into SparseChunkGrid
+  // 4. Expand placements first & pre-check AABB overlaps so non-overlapping wings skip ownerMap!
   const placements: ResolvedPlacement[] = [];
-  const ownerMap = new Map<number, string>();
-  const placementInfoMap = new Map<string, { overlapAllowed: boolean }>();
+  const expandedMeta: Array<{
+    placement: ResolvedPlacement;
+    modEntry: CompiledModuleCacheEntry;
+    mask: AssemblyBlueprint['placements'][number]['mask'];
+    mayOverlap: boolean;
+  }> = [];
   const overlapBuckets = new Map<string, { a: string; b: string; count: number; pos: Vec3 }>();
   const outOfBoundsPlacements: string[] = [];
 
@@ -178,7 +189,16 @@ function assembleFromModules(
     const baseAt = resolveVec3Expr(p.at, globalVars);
     const repeatCount: Vec3 = p.repeat ? resolveVec3Expr(p.repeat.count, globalVars) : [1, 1, 1];
     const repeatStep: Vec3 = p.repeat ? resolveVec3Expr(p.repeat.step, globalVars) : [0, 0, 0];
-    const totalRepeats = Math.max(1, repeatCount[0]) * Math.max(1, repeatCount[1]) * Math.max(1, repeatCount[2]);
+    const totalRepeats =
+      Math.max(1, repeatCount[0]) * Math.max(1, repeatCount[1]) * Math.max(1, repeatCount[2]);
+
+    const modScope: Record<string, number> = { ...globalVars };
+    for (const [mk, mv] of Object.entries(modEntry.blueprint.vars ?? {})) {
+      const clean = mk.startsWith('$') ? mk.slice(1) : mk;
+      modScope[clean] = evalNumExpr(mv, modScope);
+    }
+    const modSize = modEntry.grid.size;
+    const tSize = transformSize(modSize, p.rotate);
 
     let linearIdx = 0;
     for (let ry = 0; ry < Math.max(1, repeatCount[1]); ry++) {
@@ -192,9 +212,6 @@ function assembleFromModules(
             baseAt[1] + ry * repeatStep[1],
             baseAt[2] + rz * repeatStep[2],
           ];
-
-          const modSize = modEntry.grid.size;
-          const tSize = transformSize(modSize, p.rotate);
           const from: Vec3 = [...at];
           const to: Vec3 = [
             at[0] + tSize[0] - 1,
@@ -209,17 +226,8 @@ function assembleFromModules(
             outOfBoundsPlacements.push(instanceId);
           }
 
-          // Transform module sockets into world coordinates
           const resolvedSockets: ResolvedSocket[] = modDecl.sockets.map((s) => {
-            const localPos = resolveVec3Expr(s.pos, modEntry.blueprint.vars ? {} : globalVars);
-            // Actually use merged module+global vars!
-            const modScope: Record<string, number> = { ...globalVars };
-            for (const [mk, mv] of Object.entries(modEntry.blueprint.vars ?? {})) {
-              const clean = mk.startsWith('$') ? mk.slice(1) : mk;
-              modScope[clean] = evalNumExpr(mv, modScope);
-            }
             const resolvedLocal = resolveVec3Expr(s.pos, modScope);
-            void localPos;
             const relT = transformCoord(resolvedLocal, modSize, p.rotate, p.mirror);
             return {
               id: s.id,
@@ -234,10 +242,8 @@ function assembleFromModules(
           });
 
           const regionGroup = p.regionGroup ?? instanceId;
-          placementInfoMap.set(instanceId, { overlapAllowed: p.overlapAllowed });
           modEntry.instanceCount++;
-
-          placements.push({
+          const resolved: ResolvedPlacement = {
             id: instanceId,
             module: p.module,
             regionGroup,
@@ -249,73 +255,123 @@ function assembleFromModules(
             mirror: p.mirror,
             overlapAllowed: p.overlapAllowed,
             sockets: resolvedSockets,
-          });
-
-          // Stamp module voxels into SparseChunkGrid
-          const [msx, msy, msz] = modSize;
-          modEntry.grid.forEachNonAir((lx, ly, lz, state) => {
-            const [tx, ty, tz] = transformCoord([lx, ly, lz], modSize, p.rotate, p.mirror);
-            const wx = at[0] + tx;
-            const wy = at[1] + ty;
-            const wz = at[2] + tz;
-            if (!world.inBounds(wx, wy, wz)) return;
-
-            const wIdx = world.index(wx, wy, wz);
-            const prevOwner = ownerMap.get(wIdx);
-            if (prevOwner && prevOwner !== instanceId) {
-              const prevInfo = placementInfoMap.get(prevOwner);
-              if (!p.overlapAllowed && !prevInfo?.overlapAllowed && !world.isAir(wx, wy, wz)) {
-                const pairKey =
-                  prevOwner < instanceId
-                    ? `${prevOwner}\0${instanceId}`
-                    : `${instanceId}\0${prevOwner}`;
-                const bucket = overlapBuckets.get(pairKey);
-                if (bucket) {
-                  bucket.count++;
-                } else {
-                  overlapBuckets.set(pairKey, {
-                    a: prevOwner,
-                    b: instanceId,
-                    count: 1,
-                    pos: [wx, wy, wz],
-                  });
-                }
-              }
-            }
-
-            const transformed = transformBlockState(state, p.rotate, p.mirror);
-            const written = world.set(wx, wy, wz, transformed, p.mask);
-            if (written) {
-              ownerMap.set(wIdx, instanceId);
-              if (
-                lx === 0 ||
-                lx === msx - 1 ||
-                lz === 0 ||
-                lz === msz - 1 ||
-                ly === 0 ||
-                ly === msy - 1
-              ) {
-                addSeamNeighborCoords(seamCoords, wx, wy, wz);
-              }
-
-              const te = modEntry.grid.getTileEntity(lx, ly, lz);
-              if (te) {
-                world.setTileEntity([wx, wy, wz], {
-                  id: te.id,
-                  signLines: te.signLines ? [...te.signLines] : undefined,
-                  items: te.items ? te.items.map((it) => ({ ...it })) : undefined,
-                  extraNbt: te.extraNbt ? structuredClone(te.extraNbt) : undefined,
-                });
-              }
-            }
+          };
+          placements.push(resolved);
+          expandedMeta.push({
+            placement: resolved,
+            modEntry,
+            mask: p.mask,
+            mayOverlap: false,
           });
         }
       }
     }
   }
 
-  // 5. Cross-seam neighbor state resolution (walls, fences, panes, corner stairs, redstone)
-  if (seamCoords.length > 0) {
+  // Pairwise AABB overlap check across placements (cheap!) — avoids storing millions of unused ownerMap entries
+  for (let i = 0; i < expandedMeta.length; i++) {
+    const a = expandedMeta[i].placement;
+    for (let j = i + 1; j < expandedMeta.length; j++) {
+      const b = expandedMeta[j].placement;
+      if (a.overlapAllowed || b.overlapAllowed) continue;
+      if (
+        a.from[0] <= b.to[0] &&
+        a.to[0] >= b.from[0] &&
+        a.from[1] <= b.to[1] &&
+        a.to[1] >= b.from[1] &&
+        a.from[2] <= b.to[2] &&
+        a.to[2] >= b.from[2]
+      ) {
+        expandedMeta[i].mayOverlap = true;
+        expandedMeta[j].mayOverlap = true;
+      }
+    }
+  }
+
+  // Pre-cache transformed block states per (module, rotate, mirror) palette -> transforms ~40 entries instead of 500K blocks!
+  const transformedPaletteCache = new Map<string, ReturnType<typeof transformBlockState>[]>();
+  const ownerMap = new Map<number, number>(); // compact numeric placement index
+
+  for (let pIdx = 0; pIdx < expandedMeta.length; pIdx++) {
+    const { placement, modEntry, mask, mayOverlap } = expandedMeta[pIdx];
+    const { id: instanceId, at, rotate, mirror } = placement;
+    const modSize = modEntry.grid.size;
+    const [msx, msy, msz] = modSize;
+
+    const palCacheKey = `${modEntry.moduleKey}|${rotate}|${mirror}`;
+    let transformedPalette = transformedPaletteCache.get(palCacheKey);
+    if (!transformedPalette) {
+      transformedPalette = modEntry.grid.palette.map((st) =>
+        transformBlockState(st, rotate, mirror)
+      );
+      transformedPaletteCache.set(palCacheKey, transformedPalette);
+    }
+
+    modEntry.grid.forEachNonAir((lx, ly, lz, _state, localIdx) => {
+      const [tx, ty, tz] = transformCoord([lx, ly, lz], modSize, rotate, mirror);
+      const wx = at[0] + tx;
+      const wy = at[1] + ty;
+      const wz = at[2] + tz;
+      if (!world.inBounds(wx, wy, wz)) return;
+
+      const wIdx = mayOverlap ? world.index(wx, wy, wz) : -1;
+      if (mayOverlap) {
+        const prevIdx = ownerMap.get(wIdx);
+        if (prevIdx !== undefined && prevIdx !== pIdx && !world.isAir(wx, wy, wz)) {
+          const prevOwner = expandedMeta[prevIdx].placement.id;
+          const pairKey =
+            prevOwner < instanceId ? `${prevOwner}\0${instanceId}` : `${instanceId}\0${prevOwner}`;
+          const bucket = overlapBuckets.get(pairKey);
+          if (bucket) {
+            bucket.count++;
+          } else {
+            overlapBuckets.set(pairKey, {
+              a: prevOwner,
+              b: instanceId,
+              count: 1,
+              pos: [wx, wy, wz],
+            });
+          }
+        }
+      }
+
+      const localPalIdx = modEntry.grid.getPaletteIndex(lx, ly, lz);
+      const transformed = transformedPalette![localPalIdx];
+      const written = world.set(wx, wy, wz, transformed, mask);
+      if (written) {
+        if (mayOverlap) ownerMap.set(wIdx, pIdx);
+        if (
+          lx === 0 ||
+          lx === msx - 1 ||
+          lz === 0 ||
+          lz === msz - 1 ||
+          ly === 0 ||
+          ly === msy - 1
+        ) {
+          addSeamNeighborCoords(world, seamIndexSet, wx, wy, wz);
+        }
+
+        if (modEntry.grid.tileEntities.size > 0) {
+          const te = modEntry.grid.tileEntities.get(localIdx);
+          if (te) {
+            world.setTileEntity([wx, wy, wz], {
+              id: te.id,
+              signLines: te.signLines ? [...te.signLines] : undefined,
+              items: te.items ? te.items.map((it) => ({ ...it })) : undefined,
+              extraNbt: te.extraNbt ? structuredClone(te.extraNbt) : undefined,
+            });
+          }
+        }
+      }
+    });
+  }
+
+  // 5. Cross-seam neighbor state resolution (deduplicated integer indices -> zero redundant passes)
+  if (seamIndexSet.size > 0) {
+    const seamCoords: Vec3[] = [];
+    for (const idx of seamIndexSet) {
+      seamCoords.push(world.coordsFromIndex(idx));
+    }
     resolveSparseAutoStatesAtCoords(world, seamCoords, siteExplicitLocks, registry);
   }
 
