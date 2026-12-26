@@ -142,7 +142,7 @@ function isSpawnableSurface(state: CanonicalBlockState): boolean {
   return isFullSolidCube(state);
 }
 
-function getBlockLightEmission(state: CanonicalBlockState): number {
+export function getBlockLightEmission(state: CanonicalBlockState): number {
   const n = state.name;
   if (
     n === 'minecraft:lantern' ||

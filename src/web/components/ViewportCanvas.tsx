@@ -8,6 +8,7 @@ import {
   type RaycastHit,
   ViewportController,
 } from '../renderer/viewport-controller.ts';
+import type { ShaderSettings } from '../renderer/shader-presets.ts';
 
 interface ViewportCanvasProps {
   resources: Resources | null;
@@ -15,6 +16,7 @@ interface ViewportCanvasProps {
   yRange: [number, number];
   visibleBox?: { from: Vec3; to: Vec3 } | null;
   showGrid: boolean;
+  shaderSettings: ShaderSettings;
   cameraMode: CameraMode;
   highlightPos: Vec3 | null;
   hoveredHit: RaycastHit | null;
@@ -32,6 +34,7 @@ export function ViewportCanvas({
   yRange,
   visibleBox = null,
   showGrid,
+  shaderSettings,
   cameraMode,
   highlightPos,
   hoveredHit,
@@ -52,6 +55,8 @@ export function ViewportCanvas({
       onHover,
       onSelect,
     });
+    ctrl.setShowGrid(showGrid);
+    ctrl.setShaderSettings(shaderSettings);
     ctrlRef.current = ctrl;
     onControllerReady(ctrl);
     return () => {
@@ -80,6 +85,10 @@ export function ViewportCanvas({
   useEffect(() => {
     ctrlRef.current?.setShowGrid(showGrid);
   }, [showGrid]);
+
+  useEffect(() => {
+    ctrlRef.current?.setShaderSettings(shaderSettings);
+  }, [shaderSettings]);
 
   useEffect(() => {
     ctrlRef.current?.setCameraMode(cameraMode);

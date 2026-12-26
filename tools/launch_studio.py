@@ -172,7 +172,15 @@ def main() -> int:
     parser.add_argument("--no-open", action="store_true", help="Do not auto-open browser window")
     args = parser.parse_args()
 
-    root = Path(__file__).resolve().parent
+    script_dir = Path(__file__).resolve().parent
+    # Supports both installed skill folder (<skill>/launch_studio.py + <skill>/dist)
+    # and repo tools folder (<repo>/tools/launch_studio.py + <repo>/dist).
+    if (script_dir / "dist").exists():
+        root = script_dir
+    elif (script_dir.parent / "package.json").is_file() or (script_dir.parent / "dist").exists():
+        root = script_dir.parent
+    else:
+        root = script_dir
     dist_dir = ensure_dist_built(root)
 
     build_file: Path | None = None

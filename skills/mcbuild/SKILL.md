@@ -17,9 +17,10 @@ You design and verify build-ready Minecraft structures using the bundled **MCBui
 
 Follow this closed-loop engineering cycle for **every** build:
 
-### 1. Plan Architecture, Proportions & Interior Area Partitioning
+### 1. Plan Architecture, Aesthetics & Interior Area Partitioning
 1. Choose `meta.mode`: `"aesthetic"`, `"technical"`, or `"hybrid"` and check `meta.size` (`[W, H, D]`) leaves `>= 1–2` margin around overhangs/plinths.
-2. Verify authentic block IDs using `node "<MCBUILD_CLI>" blocks <query>` whenever unsure about a 1.21.4 block name or state property.
+2. For aesthetic or showcase builds, **read `aesthetics.md`** (`<skill-dir>/aesthetics.md`, or `skills/mcbuild/aesthetics.md` in the repo): lock a **60-30-10 undertone-harmonious palette** (Parent + subtle Children, never random soup), plan a **composite silhouette** (L/T/stepped wings), **3-plane depth** (frame `+1`, wall `0`, recessed windows/doors `-1`), overhanging roof + trim, grounded stone plinth, and **three-layer lighting**.
+3. Verify authentic block IDs using `node "<MCBUILD_CLI>" blocks <query>` whenever unsure about a 1.21.4 block name or state property.
 3. Parameterize dimensions in top-level **`vars`** (e.g., `"w": 14, "h": 11, "d": 12`) and partition multi-room or multi-story builds into explicit **`zones`** (`"room"`, `"hallway"`, `"stairwell"`, `"farm_bay"`, `"exterior"`) with `"floorY"`, optional `"parent"`, `"allowOverlap": false`, and `"openings": [{ "id": "...", "pos": [...], "facing": "north"|"south"|"east"|"west", "kind": "door"|"archway"|"stair_entry"|"stair_exit"|"window", "connectsTo": "..." }]`.
    - For complex buildings with many distinct rooms, you may also store per-area ops in separate **`areas/<room>.mcarea.json`** files referenced by top-level `"areaFiles": { "<zoneName>": "areas/<room>.mcarea.json" }`.
    - Use **`in_zone`** with `"clip": "interior"` (or `"bounds"`), `"protectShell": true`, and `"protectOpenings": true` when working inside an individual room/floor so interior edits NEVER clip neighboring rooms or punch through exterior walls, floor decks, stairwells, or doorways!
@@ -48,6 +49,7 @@ This single command:
 **ALWAYS call `read_file` on `<slug>_preview.png` before declaring success!** Never trust metrics blindly when you can inspect all 6 views directly:
 - Inspect rooflines & valleys (no floating slabs, no jagged overlaps, no open gable pinholes).
 - Inspect interior cutaway & cross-section (every floor reachable, stair bottom approaches & top landings clear, rooms connected, foundations hollow inside).
+- **Beauty Self-Critique (for aesthetic/hybrid builds):** Check silhouette dynamism, 60-30-10 palette restraint (zero soup texturing), 3-plane depth (recessed windows + protruding frame), roof overhang/contrast, grounded plinth, layered lighting, and focal entrance — refine the weakest 1–2 spots if the preview looks flat or box-like.
 - **Opt-In Interior Multi-PNG & Eye-Level 3D Camera Inspection (ONLY run when you want a closer look inside specific rooms, floors, or stairs — keep default `check` single-PNG otherwise!):**
   - Separate multi-PNG exterior + per-story annotated floorplans (`floor_y*.png`):
     `node "<MCBUILD_CLI>" check <slug>.mcbuild.json --split [--out-dir <dir>]`
@@ -61,7 +63,7 @@ This single command:
 Fix any diagnostic or visual flaw in `<slug>.mcbuild.json`, re-run `check`, and re-open `<slug>_preview.png` (and any requested `snap` PNGs) with `read_file` until clean. Remove `<slug>_preview.png` ONLY if you want a tidy folder afterward — **`<slug>.mcbuild.json`** and **`view_<slug>.html`** are your final deliverables.
 Explain briefly to the user:
 - Final block count, Survival materials highlight (`materials`), and spatial QA status (`0 errors`, `0 leaks`).
-- Open or double-click **`view_<slug>.html`** directly in any browser (works completely offline with **Orbit**, **Fly**, **First-Person Walk** (`Walk` + WASD + Space jump), **Rooms & Walk Inside** zone jump bar, Layer/Pass slider, and 1-click **Export Schematic** for `.litematic`, `.schem`, or `.nbt`), OR run `python "<skill-dir>/launch_studio.py" "<slug>.mcbuild.json"` for **Live SSE Hot-Reload** during edits.
+- Open or double-click **`view_<slug>.html`** directly in any browser (works completely offline with **Shader Lighting Presets** — `Golden Hour`, `Daylight`, `Sunset`, `Moonlight`, `Overcast`, `Studio Flat` — plus **Orbit**, **Fly**, **First-Person Walk** (`Walk` + WASD + Space jump), **Rooms & Walk Inside** zone jump bar, Layer/Pass slider, Screenshot PNG, and 1-click **Export Schematic** for `.litematic`, `.schem`, or `.nbt`), OR run `python "<skill-dir>/launch_studio.py" "<slug>.mcbuild.json"` (in repo: `python tools/launch_studio.py`) for **Live SSE Hot-Reload** during edits.
 
 ---
 

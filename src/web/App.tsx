@@ -26,6 +26,12 @@ import type {
   RaycastHit,
   ViewportController,
 } from './renderer/viewport-controller.ts';
+import {
+  SHADER_PRESET_ORDER,
+  loadSavedShaderSettings,
+  saveShaderSettings,
+  type ShaderSettings,
+} from './renderer/shader-presets.ts';
 import { ViewportCanvas } from './components/ViewportCanvas.tsx';
 import {
   SHOWCASE_SAMPLES,
@@ -151,8 +157,34 @@ export function App() {
   const [singleLayerMode, setSingleLayerMode] = useState(false);
 
   const [cameraMode, setCameraMode] = useState<CameraMode>('orbit');
-  const [showGrid, setShowGrid] = useState(true);
+  const [showGrid, setShowGrid] = useState(false);
+  const [shaderSettings, setShaderSettings] = useState<ShaderSettings>(() =>
+    loadSavedShaderSettings()
+  );
   const [liveStatus, setLiveStatus] = useState<'off' | 'connected' | 'reloading'>('off');
+
+  const updateShaderSettings = useCallback((next: ShaderSettings) => {
+    setShaderSettings(next);
+    saveShaderSettings(next);
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.code === 'KeyL' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        setShaderSettings((prev) => {
+          const idx = SHADER_PRESET_ORDER.indexOf(prev.preset);
+          const nextPreset = SHADER_PRESET_ORDER[(idx + 1) % SHADER_PRESET_ORDER.length];
+          const next = { ...prev, preset: nextPreset };
+          saveShaderSettings(next);
+          return next;
+        });
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   const [presetRequest, setPresetRequest] = useState<{
     preset: CameraPreset;
     seq: number;
@@ -206,6 +238,20 @@ export function App() {
     compiledAssembly && activeWingId
       ? compiledAssembly.placements.find((p) => p.id === activeWingId) ?? null
       : null;
+
+  const handleCaptureScreenshot = useCallback(() => {
+    if (!ctrl) return;
+    const dataUrl = ctrl.captureScreenshotPng();
+    const safeName =
+      (activeMeta.name || 'mcbuild')
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, '_')
+        .replace(/^_+|_+$/g, '') || 'mcbuild';
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = `${safeName}_${shaderSettings.preset}.png`;
+    a.click();
+  }, [ctrl, activeMeta.name, shaderSettings.preset]);
 
   const roomZonesList = compiled
     ? Object.values(compiled.zones).filter(
@@ -609,6 +655,9 @@ export function App() {
         onToggleCameraMode={setCameraMode}
         showGrid={showGrid}
         onToggleGrid={() => setShowGrid((g) => !g)}
+        shaderSettings={shaderSettings}
+        onChangeShaderSettings={updateShaderSettings}
+        onCaptureScreenshot={handleCaptureScreenshot}
         onSnapPreset={(preset) => setPresetRequest((prev) => ({ preset, seq: (prev?.seq ?? 0) + 1 }))}
         onOpenExport={() => setExportOpen(true)}
         hasGrid={Boolean(activeGrid)}
@@ -659,6 +708,7 @@ export function App() {
             yRange={yRange}
             visibleBox={selectedWingPlacement ? { from: selectedWingPlacement.from, to: selectedWingPlacement.to } : null}
             showGrid={showGrid}
+            shaderSettings={shaderSettings}
             cameraMode={cameraMode}
             highlightPos={highlightPos}
             hoveredHit={hoveredHit}

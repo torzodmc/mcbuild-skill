@@ -20,7 +20,8 @@ def run_npm(args: list[str], cwd: Path) -> int:
 
 
 def main() -> int:
-    repo_root = Path(__file__).resolve().parent
+    script_dir = Path(__file__).resolve().parent
+    repo_root = script_dir.parent if (script_dir.parent / "package.json").is_file() else script_dir
     print(f"Installing /mcbuild and /mcbuild-large skills from {repo_root}...")
 
     if not (repo_root / "node_modules").exists():

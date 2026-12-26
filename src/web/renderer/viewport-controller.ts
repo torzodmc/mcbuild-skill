@@ -11,6 +11,8 @@ import { mat4, vec3, vec4 } from 'gl-matrix';
 import type { CanonicalBlockState, Vec3, VoxelVolume } from '../../core/types.ts';
 import { isFullSolidCube } from '../../core/compiler/auto-state.ts';
 import { isAirName } from '../../core/voxel-grid.ts';
+import { DEFAULT_SHADER_SETTINGS, type ShaderSettings } from './shader-presets.ts';
+import { ShaderSceneRenderer } from './shader-renderer.ts';
 
 export type CameraMode = 'orbit' | 'fly' | 'walk';
 export type CameraPreset = 'iso' | 'north' | 'south' | 'east' | 'west' | 'top';
@@ -143,6 +145,9 @@ export class ViewportController {
   private readonly canvas: HTMLCanvasElement;
   private readonly gl: WebGLRenderingContext;
   private readonly renderer: StructureRenderer;
+  private readonly shaderRenderer: ShaderSceneRenderer | null;
+  private shaderSettings: ShaderSettings = { ...DEFAULT_SHADER_SETTINGS };
+  private readonly startMs = performance.now();
   private grid: VoxelVolume | null = null;
   private yRange: [number, number] = [0, 384];
   private visibleBox: { from: Vec3; to: Vec3 } | null = null;
@@ -207,6 +212,17 @@ export class ViewportController {
     // Prevent dark mipmap halos around alpha-cutout flowers, grass, sugar_cane, and panes
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
 
+    let sr: ShaderSceneRenderer | null = null;
+    try {
+      const candidate = new ShaderSceneRenderer(gl, resources);
+      sr = candidate.isAvailable ? candidate : null;
+      if (!sr) candidate.dispose();
+    } catch (err) {
+      console.warn('[MCBuild Shader] ShaderSceneRenderer unavailable, falling back to flat mode:', err);
+      sr = null;
+    }
+    this.shaderRenderer = sr;
+
     this.resizeCanvas();
     this.resizeObserver = new ResizeObserver(() => this.resizeCanvas());
     this.resizeObserver.observe(canvas);
@@ -224,6 +240,7 @@ export class ViewportController {
       this.canvas.height = height;
     }
     this.renderer.setViewport(0, 0, width, height);
+    this.shaderRenderer?.setViewport(width, height);
     this.dirtyRender = true;
   }
 
@@ -315,6 +332,24 @@ export class ViewportController {
   setShowGrid(show: boolean): void {
     this.showGrid = show;
     this.dirtyRender = true;
+  }
+
+  setShaderSettings(settings: ShaderSettings): void {
+    const sunChanged =
+      settings.preset !== this.shaderSettings.preset ||
+      settings.sunAzimuthOffset !== this.shaderSettings.sunAzimuthOffset ||
+      settings.sunElevationOffset !== this.shaderSettings.sunElevationOffset ||
+      settings.shadowQuality !== this.shaderSettings.shadowQuality;
+    this.shaderSettings = { ...settings };
+    if (sunChanged) {
+      this.shaderRenderer?.markShadowDirty();
+    }
+    this.dirtyRender = true;
+  }
+
+  captureScreenshotPng(): string {
+    this.renderFrame();
+    return this.canvas.toDataURL('image/png');
   }
 
   setHighlightPos(pos: Vec3 | null): void {
@@ -564,6 +599,7 @@ export class ViewportController {
       this.visibleBox
     );
     this.renderer.setStructure(provider);
+    this.shaderRenderer?.setStructure(provider, this.grid, minY, maxY, this.visibleBox);
     this.dirtyRender = true;
   }
 
@@ -966,7 +1002,10 @@ export class ViewportController {
         if (moved || !this.walkGrounded) this.dirtyRender = true;
       }
 
-      if (this.dirtyRender) {
+      const animateScene =
+        !document.hidden &&
+        Boolean(this.shaderRenderer?.needsContinuousAnimation(this.shaderSettings));
+      if (this.dirtyRender || animateScene) {
         this.renderFrame();
         this.dirtyRender = false;
       }
@@ -978,23 +1017,40 @@ export class ViewportController {
 
   private renderFrame(): void {
     const gl = this.gl;
+    const view = this.getViewMatrix();
+    const outlineTarget = this.highlightPos ?? this.hoverPos;
+    const drawOverlay = () => {
+      if (this.showGrid) {
+        this.renderer.drawGrid(view);
+      }
+      if (outlineTarget) {
+        this.renderer.drawOutline(view, outlineTarget);
+      }
+    };
+
+    if (this.shaderRenderer) {
+      const eyeVec = this.cameraMode === 'orbit' ? this.getOrbitEye() : this.flyPos;
+      const timeSec = (performance.now() - this.startMs) * 0.001;
+      const usedShader = this.shaderRenderer.renderFrame(
+        view,
+        this.getProjMatrix(),
+        [eyeVec[0], eyeVec[1], eyeVec[2]],
+        this.shaderSettings,
+        timeSec,
+        drawOverlay
+      );
+      if (usedShader) return;
+    }
+
     gl.clearColor(0.055, 0.075, 0.115, 1.0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-
-    const view = this.getViewMatrix();
-    if (this.showGrid) {
-      this.renderer.drawGrid(view);
-    }
     this.renderer.drawStructure(view);
-
-    const outlineTarget = this.highlightPos ?? this.hoverPos;
-    if (outlineTarget) {
-      this.renderer.drawOutline(view, outlineTarget);
-    }
+    drawOverlay();
   }
 
   dispose(): void {
     if (this.rafId !== null) cancelAnimationFrame(this.rafId);
+    this.shaderRenderer?.dispose();
     this.resizeObserver.disconnect();
     this.canvas.removeEventListener('pointerdown', this.onPointerDown);
     this.canvas.removeEventListener('pointermove', this.onPointerMove);

@@ -2,7 +2,7 @@
 
 Copy-paste everything below the divider into **Gemini Web, ChatGPT, or Claude** when designing **mega-scale Minecraft complexes** (`100–500+` blocks wide, up to `1024×384×1024`) **outside** an agentic coding environment. This prompt is **100% self-contained**: it teaches both the `.mcassembly.json` masterplan format and the full `.mcbuild.json` (`v1.1`) module DSL.
 
-> **Single-Building Projects (`<= 96–128` blocks):** Use **[PROMPT_STANDALONE.md](PROMPT_STANDALONE.md)** when generating a standalone `.mcbuild.json` building.
+> **Single-Building Projects (`<= 96–128` blocks):** Use **[single-build.md](single-build.md)** when generating a standalone `.mcbuild.json` building.
 
 ---
 
@@ -14,12 +14,25 @@ Do **NOT** cram a massive castle, palace, citadel, or city into a single monolit
 
 1. **STAGE 1 — MASTERPLAN FIRST (`<slug>.mcassembly.json`):** Output the complete `<slug>.mcassembly.json` (`version: "1.0"`) defining global `vars`, global `palettes`, world terrain `sitePasses`, `modules` + exact boundary `sockets`, `placements`, and cross-module `connections`.
 2. **STAGE 2 — MODULE DEEP BUILD (`modules/<name>.mcbuild.json`, ONE at a time):** Output each unique module (`16–96` blocks, max `[256, 256, 256]`) as a valid, self-contained **Blueprint v1.1** JSON (`version: "1.1"`) matching the exact socket coordinates and local palettes/vars. Keep detail quality high (`box`, `cylinder`, `cone`, `arch`, `compound_roof`, `spiral_stairs` with `floors`, interior `zones` + `in_zone` locks, lighting).
-3. **STAGE 3 — VERIFICATION & VIEWING INSTRUCTIONS:** After emitting the files, instruct the user to run:
-   1. `mcbuild check <slug>.mcassembly.json` — compiles all modules and `sitePasses`, verifies physics/redstone/spatial QA + cross-module `sockets`, seams, overlaps, and bounds, renders `<slug>_preview.png`, and creates a self-contained offline **`view_<slug>.html`**.
-   2. `mcbuild render <slug>.mcassembly.json --focus <placementId> -o focus.png` — inspects any hero wing up close.
-   3. `mcbuild snap <slug>.mcassembly.json --shot "pos=x,y,z dir=north" --out-dir snaps` — optionally captures eye-level 3D interior perspectives inside any courtyard or multi-story hall.
-   4. `mcbuild export <slug>.mcassembly.json -o <slug>.litematic` — exports a native multi-region `.litematic` (zero empty courtyard air bloat) or `.schem` (`//schem`).
-   5. **Open or double-click `view_<slug>.html`** in any browser (works completely offline, zero `.bat` files; or run `python launch_studio.py <slug>.mcassembly.json` for Live SSE Hot-Reload) to explore **Wing Switcher**, **Orbit / Fly / First-Person Walk**, and **Y-Slice**.
+3. **STAGE 3 — STITCH INTO ONE OFFLINE `view_<slug>.html` (AUTOMATIC PYTHON WORKFLOW):**
+   - **Python Stitcher (zero dependencies, Python 3.8+ stdlib only):**
+     `https://raw.githubusercontent.com/torzodmc/mcbuild-skill/main/tools/stitch_to_html.py`
+   - **Viewer HTML Template (auto-downloaded & cached by the script):**
+     `https://raw.githubusercontent.com/torzodmc/mcbuild-skill/main/tools/standalone-template.html`
+   - **If you have a Python / shell tool in your environment, run this automatically right after emitting all JSON files:**
+     1. Put the master `<slug>.mcassembly.json` and all module `.mcbuild.json` files in one project folder (nested `modules/` or flat same-folder both work — `stitch_to_html.py` handles different AI sandbox paths automatically via relative + basename fallback!).
+     2. Download the stitcher script (if not already present locally):
+        ```bash
+        curl -fsSL https://raw.githubusercontent.com/torzodmc/mcbuild-skill/main/tools/stitch_to_html.py -o stitch_to_html.py
+        ```
+        *(Or in Python: `urllib.request.urlretrieve("https://raw.githubusercontent.com/torzodmc/mcbuild-skill/main/tools/stitch_to_html.py", "stitch_to_html.py")`.)*
+     3. Run it pointing at your master JSON (or omit the filename to auto-discover `*.mcassembly.json` in the current folder):
+        ```bash
+        python3 stitch_to_html.py "<path/to/<slug>.mcassembly.json>"
+        ```
+     4. Return the generated **`view_<slug>.html`** to the user! It opens offline in any browser with **Shader Lighting Presets** (`Golden Hour`, `Daylight`, `Sunset`, `Moonlight`, `Overcast`, `Studio Flat`), **Wing Switcher**, **Orbit / Fly / First-Person Walk**, **Y-Slice**, and **1-click `.litematic` / `.schem` / `.nbt` Export**.
+   - **If your sandbox blocks outbound internet** (`URLError` / offline container): tell the user plainly and either ask them to upload `standalone-template.html` from the GitHub URL above (then re-run with `--template standalone-template.html`), OR give them the master + module JSON files alongside the 1-line command to run `stitch_to_html.py` locally.
+   - *(Optional local CLI users with Node.js can also run `mcbuild check <slug>.mcassembly.json`, `mcbuild render --focus <id>`, `mcbuild snap`, `mcbuild export`, or `python tools/launch_studio.py <slug>.mcassembly.json`.)*
 
 ---
 
@@ -209,6 +222,22 @@ Every module file is a complete **MCBuild DSL v1.1** blueprint (`size` max `[256
 - **`scatter`**: `{ "op": "scatter", "from": [...], "to": [...], "onTopOf": ["grass_block"], "block": "short_grass", "density": 0.3 }`
 
 ---
+
+## Aesthetic Craft & Verified 1.21.4 Palettes (Shared Across All Modules!)
+- **60-30-10 Ratio:** Lock **60%** dominant wall body, **30%** structural frame/roof/plinth, and **10%** focal trim/copper/foliage/lighting inside the assembly's global `palettes` so every wing feels like one cohesive kingdom/campus.
+- **Parent + Child Texturing (Zero Soup):** Mix 1 Parent (60–75%) with 1–2 value- and undertone-matched Children (e.g., `stone_bricks` + `cracked_stone_bricks` + `mossy_stone_bricks` or `tuff_bricks` + `polished_tuff` + `tuff`), clustering moss/cracks near foundations and corners via bottom-row `replace` — never scatter unrelated blocks evenly!
+- **Dynamic Silhouette & 3-Plane Depth:** Vary wing heights, roof peaks, corner towers, and courtyards. Pull pillars/buttresses **+1 outward** (`box` `mode: "frame"`), keep wall infill at **0**, recess `glass_pane` windows & `door`s **-1 inward** with stair sills/lintels/shutters, and set roof `overhang >= 1` with contrasting `soffitTrimBlock` + `backingBlock`.
+- **Three-Layer Lighting & Site Grounding:** Replace torch grids with hanging `lantern[hanging=true]` on `chain`, backlit `oxidized_copper_grate` / hidden `ochre_froglight`, `candle[lit=true,candles=2]`, and hearth/soul-lantern accents. Blend `sitePasses` plazas/roads using mixed `coarse_dirt` / `rooted_dirt` / `cobblestone` and clustered `azalea_leaves` bushes.
+- **Verified 1.21.4 Palette Picks:**
+  - *Medieval Citadel:* `stone_bricks`+`cracked_stone_bricks`+`mossy_stone_bricks` / `calcite`+`white_terracotta` / `stripped_spruce_log` / `deepslate_tile_stairs`
+  - *Dark Gothic:* `deepslate_bricks`+`cracked_deepslate_bricks`+`cobbled_deepslate` / `polished_basalt` / `tuff_bricks` / `red_nether_bricks` + `soul_lantern`
+  - *Steampunk / Tricky Depths:* `tuff_bricks`+`polished_tuff`+`tuff` / `cobbled_deepslate` / `exposed_cut_copper_stairs`+`weathered_cut_copper_stairs` / `oxidized_copper_grate` + `copper_bulb` + `ochre_froglight`
+  - *Pale Amber (1.21.4):* `pale_oak_planks`+`calcite` / `stripped_pale_oak_log` / `tuff_brick_stairs` / `resin_bricks`+`chiseled_resin_bricks` + `pale_hanging_moss`
+  - *Japanese Complex:* `calcite`+`white_concrete` / `stripped_dark_oak_log` / curved `deepslate_tile_stairs` / `mangrove_planks` + `cherry_leaves`
+  - *Arcane / Elven:* `calcite`+`smooth_quartz` / `prismarine_bricks` / `waxed_oxidized_cut_copper_stairs`+`dark_prismarine` / `amethyst_block` + `pearlescent_froglight`
+  - *Modern Campus:* `white_concrete`+`smooth_quartz` / `gray_concrete` / `spruce_planks` soffits / `glass_pane` + `sea_lantern`
+  - *Desert Palace:* `smooth_sandstone`+`cut_sandstone` / `mud_bricks` / `sandstone_stairs` / `dark_prismarine` + `terracotta`
+- **Never Do:** Flat raw `cobblestone`/ore-block walls, flush glass panes with zero frame, identical wall & roof color without trim contrast, or rainbow block noise.
 
 ## Mega-Build & Spatial QA Checklist (Verify Before Responding!)
 1. **Flush Socket Seams:** Every declared socket opening (`doorway`, `hallway`, `wall_walk`, `bridge`) must be carved (`air` / doors / gates / stairs) all the way to its module boundary face so connected modules join cleanly within `maxGap`.

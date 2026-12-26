@@ -10,6 +10,8 @@ import {
   Upload,
 } from 'lucide-react';
 import type { CameraMode, CameraPreset } from '../renderer/viewport-controller.ts';
+import type { ShaderSettings } from '../renderer/shader-presets.ts';
+import { ShaderControls } from './ShaderControls.tsx';
 
 export interface ShowcaseOption {
   id: string;
@@ -54,6 +56,9 @@ interface UploadAndGalleryBarProps {
   onToggleCameraMode: (mode: CameraMode) => void;
   showGrid: boolean;
   onToggleGrid: () => void;
+  shaderSettings: ShaderSettings;
+  onChangeShaderSettings: (next: ShaderSettings) => void;
+  onCaptureScreenshot: () => void;
   onSnapPreset: (preset: CameraPreset) => void;
   onOpenExport: () => void;
   hasGrid: boolean;
@@ -69,6 +74,9 @@ export function UploadAndGalleryBar({
   onToggleCameraMode,
   showGrid,
   onToggleGrid,
+  shaderSettings,
+  onChangeShaderSettings,
+  onCaptureScreenshot,
   onSnapPreset,
   onOpenExport,
   hasGrid,
@@ -77,33 +85,33 @@ export function UploadAndGalleryBar({
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   return (
-    <header className="flex h-13 shrink-0 items-center justify-between gap-3 border-b border-slate-800 bg-slate-900/95 px-4">
-      <div className="flex items-center gap-3 min-w-0">
+    <header className="flex h-13 shrink-0 items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/95 px-3 overflow-visible">
+      <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
         <div className="flex items-center gap-2 shrink-0">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
             <Box className="h-4.5 w-4.5" />
           </div>
-          <div className="leading-tight">
-            <div className="text-sm font-bold tracking-tight text-slate-100">
+          <div className="leading-tight hidden sm:block">
+            <div className="text-sm font-bold tracking-tight text-slate-100 whitespace-nowrap">
               MCBuild Studio
             </div>
-            <div className="text-[10px] font-medium uppercase tracking-wider text-slate-400">
+            <div className="text-[10px] font-medium uppercase tracking-wider text-slate-400 whitespace-nowrap">
               DSL · 3D · Litematic
             </div>
           </div>
         </div>
 
-        <div className="h-5 w-px bg-slate-800" />
+        <div className="h-5 w-px bg-slate-800 shrink-0" />
 
-        <label className="flex items-center gap-2 text-xs text-slate-400">
-          <span className="hidden sm:inline">Showcase:</span>
+        <label className="flex items-center gap-1.5 text-xs text-slate-400 min-w-0 shrink">
+          <span className="hidden 2xl:inline shrink-0">Showcase:</span>
           <select
             value={selectedSampleId}
             onChange={(e) => {
               const found = SHOWCASE_SAMPLES.find((s) => s.id === e.target.value);
               if (found) onSelectSample(found);
             }}
-            className="rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-100 outline-none focus:border-emerald-500"
+            className="max-w-[185px] xl:max-w-[240px] truncate rounded-md border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs font-medium text-slate-100 outline-none focus:border-emerald-500"
           >
             {SHOWCASE_SAMPLES.map((s) => (
               <option key={s.id} value={s.id}>
@@ -130,15 +138,16 @@ export function UploadAndGalleryBar({
         <button
           type="button"
           onClick={() => inputRef.current?.click()}
-          className="flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800/90 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-slate-500 hover:bg-slate-700"
+          className="flex shrink-0 items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800/90 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-slate-500 hover:bg-slate-700 whitespace-nowrap"
         >
           <Upload className="h-3.5 w-3.5 text-emerald-400" />
-          <span>Open File</span>
+          <span className="hidden xl:inline">Open File</span>
+          <span className="xl:hidden">Open</span>
         </button>
       </div>
 
       {/* Camera & Viewport Controls */}
-      <div className="flex items-center gap-2 shrink-0">
+      <div className="flex items-center gap-1.5 shrink-0">
         <div className="hidden md:flex items-center rounded-md border border-slate-700 bg-slate-800/80 p-0.5 text-[11px]">
           <button
             type="button"
@@ -207,6 +216,13 @@ export function UploadAndGalleryBar({
           ))}
         </div>
 
+        <ShaderControls
+          settings={shaderSettings}
+          onChange={onChangeShaderSettings}
+          onCaptureScreenshot={onCaptureScreenshot}
+          disabled={!hasGrid}
+        />
+
         <button
           type="button"
           onClick={onToggleGrid}
@@ -224,10 +240,11 @@ export function UploadAndGalleryBar({
           type="button"
           disabled={!hasGrid}
           onClick={onOpenExport}
-          className="flex items-center gap-1.5 rounded-md bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 shadow-sm transition hover:bg-emerald-400 disabled:opacity-40"
+          className="flex shrink-0 items-center gap-1.5 rounded-md bg-emerald-500 px-2.5 py-1.5 text-xs font-semibold text-slate-950 shadow-sm transition hover:bg-emerald-400 disabled:opacity-40 whitespace-nowrap"
         >
           <Download className="h-3.5 w-3.5" />
-          <span>Export Schematic</span>
+          <span className="hidden xl:inline">Export Schematic</span>
+          <span className="xl:hidden">Export</span>
         </button>
       </div>
     </header>

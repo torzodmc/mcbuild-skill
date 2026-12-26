@@ -1,5 +1,5 @@
 import { build } from 'esbuild';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { deflate } from 'pako';
 
@@ -70,8 +70,11 @@ async function main(): Promise<void> {
   mkdirSync(distDir, { recursive: true });
   const outPath = join(distDir, 'standalone-template.html');
   writeFileSync(outPath, html, 'utf8');
+  const toolsDir = resolve(root, 'tools');
+  mkdirSync(toolsDir, { recursive: true });
+  copyFileSync(outPath, join(toolsDir, 'standalone-template.html'));
   console.log(
-    `Built offline single-file HTML template (${Math.round(Buffer.byteLength(html) / 1024)} KB) -> ${outPath}`
+    `Built offline single-file HTML template (${Math.round(Buffer.byteLength(html) / 1024)} KB) -> ${outPath} (+ tools/standalone-template.html)`
   );
 }
 

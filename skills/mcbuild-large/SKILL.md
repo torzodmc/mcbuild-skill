@@ -39,7 +39,7 @@ node "<skill-dir>/scripts/mcbuild.mjs" init-assembly "<project-dir>" --size 320x
 ## The 3-Stage Context-Proof Workflow
 
 ### Stage 1: Masterplan & Socket Contract (`<slug>.mcassembly.json`)
-1. Lock the architectural style, **shared global `palettes`**, **shared `vars`**, total bounding **`meta.size`** (up to `[1024, 384, 1024]`), world **`sitePasses`** (moats, bailey lawns, cobbled causeways, stone bridges, courtyard plazas, decorative trees/fountains), and every building's footprint **`at`** + **`rotate`** + **`sockets`** contract inside `<slug>.mcassembly.json`.
+1. Lock the architectural style (**read `<skill-dir>/aesthetics.md`**, or `skills/mcbuild/aesthetics.md` in the repo, for 60-30-10 undertone harmony, Parent+Child texturing, and verified 1.21.4 style palettes across the entire complex!), **shared global `palettes`**, **shared `vars`**, total bounding **`meta.size`** (up to `[1024, 384, 1024]`), world **`sitePasses`** (moats, bailey lawns, cobbled causeways, stone bridges, courtyard plazas, decorative trees/fountains), and every building's footprint **`at`** + **`rotate`** + **`sockets`** contract inside `<slug>.mcassembly.json`.
 2. Scaffold clean module shells (or create minimal valid footprints first if massing first) and verify the spatial layout BEFORE spending tokens on micro-detail:
    ```powershell
    node "<skill-dir>/scripts/mcbuild.mjs" render "<project-dir>/<slug>.mcassembly.json" --wireframe -o "<project-dir>/_wireframe.png"
@@ -55,7 +55,7 @@ Design each unique module (`16–96` blocks) using the full `/mcbuild` v1.1 blue
   ```powershell
   node "<skill-dir>/scripts/mcbuild.mjs" check "<project-dir>/modules/<name>.mcbuild.json" --no-launcher
   ```
-  Inspect its 6-panel PNG via `read_file`, fix every lint/visual issue to **0 errors, 0 warnings, 0 sky leaks**, delete temp PNGs if desired, and move to the next module without re-reading finished modules.
+  Inspect its 6-panel PNG via `read_file`, fix every lint/visual issue to **0 errors, 0 warnings, 0 sky leaks** (and check `aesthetics.md` 3-plane depth, roof overhang, cohesive palette, and grounded plinth so modules aren't flat boxes), delete temp PNGs if desired, and move to the next module without re-reading finished modules.
 - **Parallel Subagents (`>= 5` distinct large buildings):**
   Spawn independent subagents (`invoke_subagent`) in parallel, giving each subagent ONLY:
   1. Its target file path (`modules/<name>.mcbuild.json`) and exact `meta.size`,
@@ -90,7 +90,8 @@ Design each unique module (`16–96` blocks) using the full `/mcbuild` v1.1 blue
    node "<skill-dir>/scripts/mcbuild.mjs" export "<project-dir>/<slug>.mcassembly.json" -o "<project-dir>/<slug>.litematic"
    node "<skill-dir>/scripts/mcbuild.mjs" export "<project-dir>/<slug>.mcassembly.json" -o "<project-dir>/<slug>.schem"
    ```
-7. Tell the user how to open or double-click offline **`view_<slug>.html`** (or launch `python "<skill-dir>/launch_studio.py" "<project-dir>/<slug>.mcassembly.json"` for Live SSE Hot-Reload) to open the 3D Studio with:
+7. Tell the user how to open or double-click offline **`view_<slug>.html`** (or stitch with `python "<skill-dir>/stitch_to_html.py" "<project-dir>/<slug>.mcassembly.json"` in Python-only environments, or launch `python "<skill-dir>/launch_studio.py" "<project-dir>/<slug>.mcassembly.json"` for Live SSE Hot-Reload) to open the 3D Studio with:
+   - **Atmospheric Shader Lighting Presets** (`Golden Hour`, `Daylight`, `Sunset`, `Moonlight`, `Overcast`, `Studio Flat`, plus PNG snapshot export),
    - **Wing Switcher & Walk Here** (snap orbit or enter First-Person Walk mode right inside any placed building or tower),
    - **Y-Slice & Live SSE Hot-Reload** (automatically watches both `<slug>.mcassembly.json` and `modules/*.mcbuild.json`),
    - **Multi-Region `.litematic` Export** (each named wing / wall segment exports as its own bounded Litematica sub-region — zero empty courtyard air bloat!).
