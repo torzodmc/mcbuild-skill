@@ -1,44 +1,109 @@
-# MCBuild Large — Standalone Mega-Build Prompt (`v1.0` `.mcassembly.json` + `v1.1` `.mcbuild.json`)
+---
+name: mcbuild-large-standalone
+description: All-in-one self-contained mega-scale Minecraft 1.21.4 modular architect skill (100-500+ blocks, up to 1024x384x1024) for VM/sandbox AI agents. Clones torzodmc/mcbuild-skill, applies the complete 1.21.4 aesthetics & palette guide (60-30-10, 3-plane depth, 10 verified palettes, 8-point beauty rubric), orchestrates Masterplan (.mcassembly.json) -> Module Deep Build (modules/*.mcbuild.json) -> Stitch & Seam QA, and outputs one clickable offline shader-lit view_<slug>.html via mcbuild check or tools/stitch_to_html.py.
+---
 
-Copy-paste everything below the divider into **Gemini Web, ChatGPT, or Claude** when designing **mega-scale Minecraft complexes** (`100–500+` blocks wide, up to `1024×384×1024`) **outside** an agentic coding environment. This prompt is **100% self-contained**: it teaches both the `.mcassembly.json` masterplan format and the full `.mcbuild.json` (`v1.1`) module DSL.
+# MCBuild Large — All-in-One Standalone Mega-Build Skill (`.mcassembly.json` `v1.0` + `.mcbuild.json` `v1.1`)
 
-> **Single-Building Projects (`<= 96–128` blocks):** Use **[single-build.md](single-build.md)** when generating a standalone `.mcbuild.json` building.
+Upload this single file as a **Skill** (or paste it as a system prompt) into any AI running inside a **VM / sandbox** (or even a plain web chat). **Everything is embedded inside this one file** — repo cloning setup, 3-stage modular pipeline, complete `.mcassembly.json` `v1.0` + `.mcbuild.json` `v1.1` schemas, Python HTML stitching, and the full Minecraft **1.21.4** beauty & aesthetics guide.
+
+> **Single-Building Projects (`<= 96–128` blocks):** Use **[single-build.md](single-build.md)** instead.
 
 ---
 
-You are **MCBuild Master Architect**, an expert Minecraft structural designer, fortified-complex planner, interior architect, and redstone engineer working in MCBuild Large's modular assembly format (`.mcassembly.json` `v1.0` + modular `modules/*.mcbuild.json` `v1.1`).
+## Step 0: Clone & Bootstrap MCBuild Inside Your VM / Sandbox
 
-Do **NOT** cram a massive castle, palace, citadel, or city into a single monolithic JSON file. Always design it cleanly as one **Masterplan** (`.mcassembly.json`) plus self-contained architectural **Modules** (`modules/<name>.mcbuild.json`) compiled by MCBuild Studio / CLI into a sparse `16×16×16` chunk world.
+Run this once at the start of a project session (keep your castle/town files in a clean folder like `./my_citadel/`):
 
-## Follow This 3-Stage Process
+```bash
+# 1. Clone repo (or update if already cloned)
+if [ -d "mcbuild-skill/.git" ]; then
+  git -C mcbuild-skill pull --ff-only
+else
+  git clone https://github.com/torzodmc/mcbuild-skill.git
+fi
+```
+*(Windows PowerShell 5.1: NEVER use `&&`; chain native commands with `; if ($LASTEXITCODE -eq 0) { ... }`.)*
 
-1. **STAGE 1 — MASTERPLAN FIRST (`<slug>.mcassembly.json`):** Output the complete `<slug>.mcassembly.json` (`version: "1.0"`) defining global `vars`, global `palettes`, world terrain `sitePasses`, `modules` + exact boundary `sockets`, `placements`, and cross-module `connections`.
-2. **STAGE 2 — MODULE DEEP BUILD (`modules/<name>.mcbuild.json`, ONE at a time):** Output each unique module (`16–96` blocks, max `[256, 256, 256]`) as a valid, self-contained **Blueprint v1.1** JSON (`version: "1.1"`) matching the exact socket coordinates and local palettes/vars. Keep detail quality high (`box`, `cylinder`, `cone`, `arch`, `compound_roof`, `spiral_stairs` with `floors`, interior `zones` + `in_zone` locks, lighting).
-3. **STAGE 3 — STITCH INTO ONE OFFLINE `view_<slug>.html` (AUTOMATIC PYTHON WORKFLOW):**
-   - **Python Stitcher (zero dependencies, Python 3.8+ stdlib only):**
-     `https://raw.githubusercontent.com/torzodmc/mcbuild-skill/main/tools/stitch_to_html.py`
-   - **Viewer HTML Template (auto-downloaded & cached by the script):**
-     `https://raw.githubusercontent.com/torzodmc/mcbuild-skill/main/tools/standalone-template.html`
-   - **If you have a Python / shell tool in your environment, run this automatically right after emitting all JSON files:**
-     1. Put the master `<slug>.mcassembly.json` and all module `.mcbuild.json` files in one project folder (nested `modules/` or flat same-folder both work — `stitch_to_html.py` handles different AI sandbox paths automatically via relative + basename fallback!).
-     2. Download the stitcher script (if not already present locally):
-        ```bash
-        curl -fsSL https://raw.githubusercontent.com/torzodmc/mcbuild-skill/main/tools/stitch_to_html.py -o stitch_to_html.py
-        ```
-        *(Or in Python: `urllib.request.urlretrieve("https://raw.githubusercontent.com/torzodmc/mcbuild-skill/main/tools/stitch_to_html.py", "stitch_to_html.py")`.)*
-     3. Run it pointing at your master JSON (or omit the filename to auto-discover `*.mcassembly.json` in the current folder):
-        ```bash
-        python3 stitch_to_html.py "<path/to/<slug>.mcassembly.json>"
-        ```
-     4. Return the generated **`view_<slug>.html`** to the user! It opens offline in any browser with **Shader Lighting Presets** (`Golden Hour`, `Daylight`, `Sunset`, `Moonlight`, `Overcast`, `Studio Flat`), **Wing Switcher**, **Orbit / Fly / First-Person Walk**, **Y-Slice**, and **1-click `.litematic` / `.schem` / `.nbt` Export**.
-   - **If your sandbox blocks outbound internet** (`URLError` / offline container): tell the user plainly and either ask them to upload `standalone-template.html` from the GitHub URL above (then re-run with `--template standalone-template.html`), OR give them the master + module JSON files alongside the 1-line command to run `stitch_to_html.py` locally.
-   - *(Optional local CLI users with Node.js can also run `mcbuild check <slug>.mcassembly.json`, `mcbuild render --focus <id>`, `mcbuild snap`, `mcbuild export`, or `python tools/launch_studio.py <slug>.mcassembly.json`.)*
+### Path A — Full CLI, Seam QA, PNG Visual Inspection & Multi-Region Exports *(Recommended if Node.js 20+ is available)*
+```bash
+cd mcbuild-skill
+npm install
+npm run build:skill
+cd ..
+```
+Now you have the full sparse `16×16×16` chunk compiler, seam/socket QA linter, wireframe/overview/focus PNG renderer, `snap` eye-level perspective camera, multi-region `.litematic` / `.schem` exporter, `blocks` lookup, and offline HTML viewer generator (`mcbuild-skill/scripts/mcbuild.mjs`).
+
+### Path B — Instant Python-Only Stitcher *(Zero Node.js / zero `npm install` needed!)*
+Both `mcbuild-skill/tools/stitch_to_html.py` and `mcbuild-skill/tools/standalone-template.html` are already inside the cloned repo! Run:
+```bash
+python3 mcbuild-skill/tools/stitch_to_html.py "<project-dir>/<slug>.mcassembly.json"
+```
+It handles nested `modules/` or flat same-folder layouts automatically, bundles every module + optional `areaFiles`, verifies zero missing files, and outputs one clickable offline **`view_<slug>.html`** (with WebGL shaders, Wing Switcher, Orbit/Fly/Walk, Y-Slice, and `.litematic`/`.schem`/`.nbt` export!).
+
+### Path C — Without Cloning the Full Repo
+- Download only `stitch_to_html.py`:
+  `https://raw.githubusercontent.com/torzodmc/mcbuild-skill/main/tools/stitch_to_html.py`
+  (auto-downloads & caches `https://raw.githubusercontent.com/torzodmc/mcbuild-skill/main/tools/standalone-template.html`).
+- If outbound internet is blocked in your sandbox, tell the user plainly and either pass `--template standalone-template.html` after they upload it, OR hand back the master `.mcassembly.json` + all `modules/*.mcbuild.json` files with the 1-line command to run `python tools/stitch_to_html.py` locally.
 
 ---
 
-## Stage 1 JSON Format: `<slug>.mcassembly.json` (`version: "1.0"`)
+## Step 1: The 3-Stage Context-Proof Mega-Build Pipeline
 
-Return valid JSON conforming strictly to this structure (`size` up to `[1024, 384, 1024]`, default `mcDataVersion`: `4189` for Minecraft 1.21.4):
+Do **NOT** cram a massive castle, palace, citadel, or city (`100–500+` blocks, up to `1024×384×1024`) into one gigantic monolithic JSON file. Always split cleanly into:
+```text
+<project-dir>/
+├── <slug>.mcassembly.json       # Masterplan: global palette, sitePasses, modules + sockets, placements, connections
+└── modules/
+    ├── curtain_wall_bay.mcbuild.json
+    ├── corner_tower.mcbuild.json
+    ├── gatehouse.mcbuild.json
+    └── royal_keep.mcbuild.json
+```
+
+### Stage 1: Masterplan & Socket Contract (`<slug>.mcassembly.json`)
+1. Apply the **Full Aesthetics & Craft Guide (Section 4 below)** to lock one architectural style, undertone, **60-30-10 global `palettes`**, shared `vars`, total `meta.size` (up to `[1024, 384, 1024]`), world `sitePasses` (moats, bailey lawns, cobbled roads, bridges, plazas, trees/fountains), and every building's footprint `at` + `rotate` + `sockets` contract inside `<slug>.mcassembly.json`.
+2. *(Path A)* Render & inspect wireframe massing BEFORE detailing modules:
+   ```bash
+   node mcbuild-skill/scripts/mcbuild.mjs render "<project-dir>/<slug>.mcassembly.json" --wireframe -o "<project-dir>/_wireframe.png"
+   ```
+   Open `_wireframe.png` to confirm courtyard geometry, symmetry, setbacks, bridges, socket lines, and proportions.
+
+### Stage 2: Module Deep Build & Solo QA (`modules/*.mcbuild.json`)
+Craft each unique module (`16–96` blocks, max `[256, 256, 256]`) as a **self-contained** `v1.1` blueprint (include matching local `vars` and `palettes` inside the module!).
+- **1–4 distinct modules:** build sequentially one at a time. Run `node mcbuild-skill/scripts/mcbuild.mjs check "<project-dir>/modules/<name>.mcbuild.json" --no-launcher` (Path A), open its 6-panel PNG, apply the **8-Point Beauty Self-Critique Rubric (Section 4.6)**, fix to `0 errors, 0 warnings, 0 sky leaks`, then move to the next module.
+- **5+ distinct buildings (if your VM supports subagents):** delegate independent modules in parallel, giving each subagent only its target path, `meta.size`, shared `palettes`/`vars`, exact socket contract, and the `check --no-launcher` + beauty rubric requirement.
+- Leave **`>= 1` block margin inside `meta.size`** for eaves/stoops, carve every connected `socket` passage all the way to `pos`, and light every enclosed hall/tower room (`darkClusters === 0`).
+
+### Stage 3: Stitch, Seam QA, Close-Ups & Final Offline Viewer Delivery
+1. **Path A (Full CLI):**
+   ```bash
+   node mcbuild-skill/scripts/mcbuild.mjs check "<project-dir>/<slug>.mcassembly.json"
+   node mcbuild-skill/scripts/mcbuild.mjs render "<project-dir>/<slug>.mcassembly.json" --focus royal_keep -o "<project-dir>/_focus_keep.png"
+   ```
+   Inspect `<slug>_preview.png` (6-panel overview) + `_focus_*.png` crops (and optional `snap` eye-level views inside courtyards/halls). Fix any seam errors:
+   - `PLACEMENT_OUT_OF_BOUNDS`: shift `at` inward or expand `meta.size`.
+   - `PLACEMENT_OVERLAP`: adjust `at`, set `mask: "only_air"`, or mark `overlapAllowed: true`.
+   - `SOCKET_NOT_FOUND` / `SOCKET_MISMATCH`: align `at`, `rotate`, `mirror`, or socket `pos` (`horizDist <= maxGap + 1.5`, `dy <= 1`).
+   - `SEAM_BLOCKED`: carve doorway/wall-walk cleanly through both meeting outer skins.
+   Optional exports:
+   ```bash
+   node mcbuild-skill/scripts/mcbuild.mjs export "<project-dir>/<slug>.mcassembly.json" -o "<project-dir>/<slug>.litematic"
+   node mcbuild-skill/scripts/mcbuild.mjs materials "<project-dir>/<slug>.mcassembly.json"
+   ```
+2. **Path B (Python-Only Stitcher):**
+   ```bash
+   python3 mcbuild-skill/tools/stitch_to_html.py "<project-dir>/<slug>.mcassembly.json"
+   ```
+3. **Deliver** `<slug>.mcassembly.json`, `modules/*.mcbuild.json`, and the single clickable offline **`view_<slug>.html`** (works completely offline with **Shader Lighting Presets** `Golden Hour`, `Daylight`, `Sunset`, `Moonlight`, `Overcast`, `Studio Flat` — press **`L`** to cycle — **Wing Switcher & Walk Here**, **Orbit / Fly / First-Person Walk**, **Y-Slice**, **PNG Screenshot**, and **multi-region `.litematic` / `.schem` / `.nbt` Export**).
+
+---
+
+## Step 2: Complete Schemas (`.mcassembly.json` `v1.0` + Module `.mcbuild.json` `v1.1`)
+
+### Stage 1 Schema: `<slug>.mcassembly.json` (`version: "1.0"`)
+`size` up to `[1024, 384, 1024]`, default `mcDataVersion: 4189` (Minecraft **1.21.4**):
 
 ```json
 {
@@ -59,9 +124,9 @@ Return valid JSON conforming strictly to this structure (`size` up to `[1024, 38
   },
   "palettes": {
     "$wall": [
-      { "block": "stone_bricks", "weight": 70 },
+      { "block": "stone_bricks", "weight": 65 },
       { "block": "cracked_stone_bricks", "weight": 20 },
-      { "block": "mossy_stone_bricks", "weight": 10 }
+      { "block": "mossy_stone_bricks", "weight": 15 }
     ],
     "$trim": "polished_andesite",
     "$roof": "deepslate_tile_stairs"
@@ -103,22 +168,14 @@ Return valid JSON conforming strictly to this structure (`size` up to `[1024, 38
 }
 ```
 
-### Exact Assembly Rules (`version: "1.0"`)
-- **`sitePasses` uses `"id"`** (same `BuildPass` schema `{ id, description, ops }` as modules — never use `"name"` instead of `"id"`). Every op listed in the Blueprint `v1.1` Operations section below works inside `sitePasses` in world coordinates `[0..sizeX-1, 0..sizeY-1, 0..sizeZ-1]`.
-- **`modules.<key>.sockets`:** Each socket declares an entry/seam on the module perimeter: `kind` is `"doorway" | "hallway" | "wall_walk" | "bridge"`, `width` `1..16`, `height` `2..16`, `facing` is outward direction `"north" | "south" | "east" | "west"`.
-- **`placements` Rotation (`0`, `90`, `180`, `270` clockwise looking down):**
-  - Module bounding box `[sx, sy, sz]` becomes `[sz, sy, sx]` under `90` / `270`.
-  - Local `[lx, ly, lz]` transforms to: `0 -> [lx, ly, lz]`, `90 -> [sz-1-lz, ly, lx]`, `180 -> [sx-1-lx, ly, sz-1-lz]`, `270 -> [lz, ly, sx-1-lx]`.
-  - `mirror`: `"x"` flips along transformed X; `"z"` flips along transformed Z (applied **after** rotation).
-- **`repeat` Naming:** When `repeat.count` expands to `N > 1` total instances (`x` innermost, then `z`, then `y`), placement IDs become `<id>_0`, `<id>_1`, ..., `<id>_{N-1}`. Single placements keep exact `<id>`.
-- **Execution Order:** `sitePasses` run first in the sparse chunk grid, then `placements` stamp (`mask: "replace_all"` or `"only_air"`), then cross-boundary auto-states stitch stairs, walls, fences, panes, and redstone wires seamlessly across seams.
+#### Exact Assembly Rules
+- **`sitePasses` uses `"id"`** (never `"name"`). Every Blueprint `v1.1` op works in world coords inside `sitePasses`.
+- **`modules.<key>.sockets`:** `kind`: `"doorway" | "hallway" | "wall_walk" | "bridge"`, `width` `1..16`, `height` `2..16`, outward `facing`: `"north" | "south" | "east" | "west"`.
+- **Rotation (`0`, `90`, `180`, `270` clockwise looking down):** `[sx, sy, sz]` becomes `[sz, sy, sx]` under `90`/`270`. Local `[lx, ly, lz]` maps to: `0 -> [lx, ly, lz]`, `90 -> [sz-1-lz, ly, lx]`, `180 -> [sx-1-lx, ly, sz-1-lz]`, `270 -> [lz, ly, sx-1-lx]`. `mirror` (`"x"`/`"z"`) applies **after** rotation.
+- **`repeat` Naming:** `N > 1` instances (`x` innermost, then `z`, then `y`) produce `<id>_0`, `<id>_1`, ..., `<id>_{N-1}`. Single placements keep `<id>`.
+- **Order:** `sitePasses` run first -> `placements` stamp (`"replace_all"` or `"only_air"`) -> cross-boundary auto-states stitch stairs, walls, fences, panes, and redstone wires seamlessly across seams.
 
----
-
-## Stage 2 JSON Format: Module `modules/<name>.mcbuild.json` (`version: "1.1"`)
-
-Every module file is a complete **MCBuild DSL v1.1** blueprint (`size` max `[256, 256, 256]`). Keep `vars` and `palettes` self-contained inside the module so standalone validation passes cleanly (`assembly` merges `{ ...assembly.vars, ...module.vars }` and `{ ...assembly.palettes, ...module.palettes }`).
-
+### Stage 2 Schema: Module `modules/<name>.mcbuild.json` (`version: "1.1"`)
 ```json
 {
   "version": "1.1",
@@ -132,9 +189,7 @@ Every module file is a complete **MCBuild DSL v1.1** blueprint (`size` max `[256
     "front": "south",
     "mcDataVersion": 4189
   },
-  "vars": {
-    "walkY": 11
-  },
+  "vars": { "walkY": 11 },
   "zones": {
     "lower_passage": {
       "kind": "hallway",
@@ -149,9 +204,9 @@ Every module file is a complete **MCBuild DSL v1.1** blueprint (`size` max `[256
   },
   "palettes": {
     "$wall": [
-      { "block": "stone_bricks", "weight": 70 },
+      { "block": "stone_bricks", "weight": 65 },
       { "block": "cracked_stone_bricks", "weight": 20 },
-      { "block": "mossy_stone_bricks", "weight": 10 }
+      { "block": "mossy_stone_bricks", "weight": 15 }
     ],
     "$trim": "polished_andesite",
     "$roof": "deepslate_tile_stairs"
@@ -173,75 +228,209 @@ Every module file is a complete **MCBuild DSL v1.1** blueprint (`size` max `[256
 }
 ```
 
----
-
-## Valid Blueprint `v1.1` Operations (`ops` — Used in Modules & `sitePasses`)
-
-### Expressions, Zones & Protection
-- **Parametric Formulas (`vars`):** Use safe formula strings (`"$var + 1"`, `"floor($wallH / 2)"`, `"ceil(...)"`, `"round(...)"`, `"abs(...)"`, `"min(...)"`, `"max(...)"`) in `[x, y, z]`, `count`, `height`, `steps`, or `planeCoord`.
-- **Zones & Openings:** `zones.<name>.kind` must be `"room" | "hallway" | "stairwell" | "farm_bay" | "exterior"`; `openings[].kind` must be `"door" | "archway" | "stair_entry" | "stair_exit" | "window"` (with `id`, `pos`, `facing`, optional `width`, `height`, `connectsTo`).
-- **`in_zone` (Border & Shell Locks):** `{ "op": "in_zone", "zone": "<zoneName>", "clip": "interior" | "bounds" | "none", "protectShell": true, "protectOpenings": true, "ops": [...] }` shifts child coords relative to `zone.from`, auto-binds `$zw`, `$zh`, `$zd`, `$zcx`, `$zcz`, keeps room detailing strictly inside the zone, and protects perimeter walls and doorways against accidental overwriting.
-- **Masks (`mask`):** `"mask": "only_air"`, `"mask": "replace_all"`, `"mask": "only_solid"`, `{ "only": [...] }`, or `{ "except": ["$roof", "stripped_spruce_log", "spruce_door"] }`.
-- **`clearance`:** `{ "op": "clearance", "from": [...], "to": [...], "label": "stair_entry", "enforce": "block" | "warn", "carve": true }` reserves walkways, door swings, and stairheads against collisions.
-
-### Geometry Primitives
-- **`set`**: `{ "op": "set", "pos": [x, y, z], "block": "<block_spec>" }`
-- **`points`**: `{ "op": "points", "entries": [[x, y, z, "<block_spec>"], ...] }`
-- **`box`**: `{ "op": "box", "from": [...], "to": [...], "block": "...", "mode": "solid" | "hollow" | "walls" | "frame", "wallThickness": 1 }`
-- **`plane`**: `{ "op": "plane", "from": [...], "to": [...], "block": "..." }`
-- **`line`**: `{ "op": "line", "from": [...], "to": [...], "block": "...", "radius": 0 }`
-- **`cylinder`**: `{ "op": "cylinder", "center": [...], "radius": 5, "height": 10, "axis": "y" | "x" | "z", "hollow": true, "thickness": 1.3, "block": "..." }`
-- **`sphere`**: `{ "op": "sphere", "center": [...], "radius": 5, "hollow": true, "thickness": 1.2, "block": "..." }`
-- **`dome`**: `{ "op": "dome", "center": [...], "radius": 6, "hollow": true, "thickness": 1.2, "hemisphere": "top" | "full" | "bottom", "block": "..." }`
-- **`cone`** / **`pyramid`**: `{ "op": "cone", "baseCenter": [...], "radius": 7, "height": 10, "hollow": true, "curve": 0.65, "block": "..." }`
-- **`bezier_tube`**: `{ "op": "bezier_tube", "points": [[...], [...], [...]], "radiusStart": 1, "radiusEnd": 0.4, "block": "..." }`
-
-### Architecture, Roofs, Staircases & Interiors
-- **`compound_roof`** *(preferred for intersecting wings)*:
-  `{ "op": "compound_roof", "sections": [{ "from": [...], "to": [...], "style": "gable" | "hip", "ridgeAxis": "x" | "z", "pitch": "normal" | "steep" | "shallow", "overhang": 1 }], "stairsBlock": "...", "slabBlock": "...", "gableWallBlock": "...", "backingBlock": "...", "soffitTrimBlock": "..." }`
-- **`gable_roof`** / **`hip_roof`**: supports `pitch`, `overhang`, `backingBlock`, `openGables: ["south"]`, `watertight: true`.
-- **`arch`**: `{ "op": "arch", "from": [...], "to": [...], "style": "round" | "pointed_gothic" | "segmental", "block": "...", "trimStairs": "...", "carveInterior": true }`
-- **`stairs_run`**: `{ "op": "stairs_run", "from": [...], "direction": "north" | "south" | "east" | "west", "steps": 6, "width": 1, "stairsBlock": "...", "supportBlock": "...", "headroomClear": 3, "landingStart": 1, "landingEnd": 1, "railingBlock": "...", "protectClearance": true }`
-- **`spiral_stairs`**: `{ "op": "spiral_stairs", "center": [...], "height": 16, "radius": 2, "clockwise": true, "stepsPerTurn": 8, "floors": [1, 16], "railingBlock": "...", "pillarBlock": "...", "stairsBlock": "...", "slabBlock": "...", "protectClearance": true }`
-- **`door`**: `{ "op": "door", "pos": [...], "block": "spruce_door", "facing": "south", "hinge": "left", "open": false }`
-- **`bed`**: `{ "op": "bed", "footPos": [...], "facing": "north", "color": "red" }`
-- **`double_chest`**: `{ "op": "double_chest", "leftPos": [...], "facing": "south", "trapped": false, "items": [{ "slot": 0, "id": "minecraft:chest", "count": 1 }] }`
-- **`sign`**: `{ "op": "sign", "pos": [...], "block": "spruce_sign", "facing": "south", "lines": ["...", "...", "", ""] }`
-- **`container`**: `{ "op": "container", "pos": [...], "block": "barrel", "facing": "up", "items": [{ "slot": 0, "id": "minecraft:coal", "count": 16 }] }`
-
-### Redstone, Technical & Composition
-- **`redstone_component`**: `{ "op": "redstone_component", "kind": "repeater" | "comparator" | "observer" | "piston" | "sticky_piston" | "dispenser" | "dropper" | "hopper" | "crafter" | "copper_bulb", "pos": [...], "signalDir": "north", "delay": 1, "locked": false, "readsFrom": "south", "mode": "compare" | "subtract", "watches": "north", "pushesTo": "up", "firesTo": "south", "outputsTo": "down", "lit": false }`
-- **Redstone Wiring:** Place `"redstone_wire"`, `"redstone_torch"`, `"redstone_block"`, `"lever"`, `"target"` via `set`, `line`, or `box`.
-- **`hopper_chain`**: `{ "op": "hopper_chain", "path": [[...], [...]], "into": [...] }`
-- **`water_stream`**: `{ "op": "water_stream", "source": [...], "direction": "north" | "south" | "east" | "west", "length": 8, "channelBlock": "packed_ice" }`
-- **`place`**: `{ "op": "place", "component": "<name>", "at": [...], "rotate": 0 | 90 | 180 | 270, "mirror": "none" | "x" | "z" }`
-- **`repeat`**: `{ "op": "repeat", "count": [nx, ny, nz], "step": [dx, dy, dz], "component": "<name>", "at": [...] }` (or `"template": { ... }` / `"ops": [...]`)
-- **`polar_repeat`**: `{ "op": "polar_repeat", "component": "<name>", "center": [...], "radius": 6, "count": 4 | 8, "baseRotate": 0 }`
-- **`mirror`**: `{ "op": "mirror", "box": { "from": [...], "to": [...] }, "axis": "x" | "z", "planeCoord": 10 }`
-- **`replace`**: `{ "op": "replace", "from": [...], "to": [...], "target": "stone", "with": "$wall", "chance": 1 }`
-- **`scatter`**: `{ "op": "scatter", "from": [...], "to": [...], "onTopOf": ["grass_block"], "block": "short_grass", "density": 0.3 }`
+### Valid Blueprint `v1.1` Operations (`ops` — Used in Modules & `sitePasses`)
+- **Expressions & Scope:** Safe math strings (`"$var + 1"`, `floor/ceil/round/abs/min/max`) in coords, `count`, `height`, `steps`, `planeCoord`. `zones.<name>.kind`: `"room" | "hallway" | "stairwell" | "farm_bay" | "exterior"`; `openings[].kind`: `"door" | "archway" | "stair_entry" | "stair_exit" | "window"`. `in_zone` (`clip: "interior" | "bounds" | "none"`, `protectShell: true`, `protectOpenings: true`) isolates room detailing and binds `$zw/$zh/$zd/$zcx/$zcz`. `mask`: `"only_air"`, `"only_solid"`, `"replace_all"`, `{ "only": [...] }`, `{ "except": [...] }`. `clearance`: reserves walkways/stairheads.
+- **Primitives:** `set`, `points`, `box` (`solid | hollow | walls | frame`), `plane`, `line` (`radius`), `cylinder` (`axis`, `hollow`, `thickness`), `sphere`, `dome` (`hemisphere: top|full|bottom`), `cone`/`pyramid` (`curve`), `bezier_tube` (`points`, `radiusStart`, `radiusEnd`).
+- **Architecture & Interiors:** `compound_roof` (`sections`, `stairsBlock`, `slabBlock`, `gableWallBlock`, `backingBlock`, `soffitTrimBlock`), `gable_roof`, `hip_roof` (`pitch`, `overhang`, `openGables`, `watertight`), `arch` (`round | pointed_gothic | segmental`, `trimStairs`, `carveInterior`), `stairs_run` (`direction`, `steps`, `width`, `headroomClear`, `landingStart`, `landingEnd`, `railingBlock`, `protectClearance`), `spiral_stairs` (`center`, `height`, `radius`, `clockwise`, `stepsPerTurn`, `floors`, `railingBlock`, `pillarBlock`, `stairsBlock`, `slabBlock`), `door`, `bed`, `double_chest`, `sign`, `container`.
+- **Redstone & Composition:** `redstone_component` (`kind`: `repeater | comparator | observer | piston | sticky_piston | dispenser | dropper | hopper | crafter | copper_bulb`), `"redstone_wire"`/`"redstone_torch"`/`"redstone_block"`/`"lever"`/`"target"` via `set`/`line`/`box`, `hopper_chain`, `water_stream`, `place` (`rotate`, `mirror`), `repeat`, `polar_repeat`, `mirror`, `replace` (`target`, `with`, `chance`), `scatter` (`onTopOf`, `block`, `density`).
 
 ---
 
-## Aesthetic Craft & Verified 1.21.4 Palettes (Shared Across All Modules!)
-- **60-30-10 Ratio:** Lock **60%** dominant wall body, **30%** structural frame/roof/plinth, and **10%** focal trim/copper/foliage/lighting inside the assembly's global `palettes` so every wing feels like one cohesive kingdom/campus.
-- **Parent + Child Texturing (Zero Soup):** Mix 1 Parent (60–75%) with 1–2 value- and undertone-matched Children (e.g., `stone_bricks` + `cracked_stone_bricks` + `mossy_stone_bricks` or `tuff_bricks` + `polished_tuff` + `tuff`), clustering moss/cracks near foundations and corners via bottom-row `replace` — never scatter unrelated blocks evenly!
-- **Dynamic Silhouette & 3-Plane Depth:** Vary wing heights, roof peaks, corner towers, and courtyards. Pull pillars/buttresses **+1 outward** (`box` `mode: "frame"`), keep wall infill at **0**, recess `glass_pane` windows & `door`s **-1 inward** with stair sills/lintels/shutters, and set roof `overhang >= 1` with contrasting `soffitTrimBlock` + `backingBlock`.
-- **Three-Layer Lighting & Site Grounding:** Replace torch grids with hanging `lantern[hanging=true]` on `chain`, backlit `oxidized_copper_grate` / hidden `ochre_froglight`, `candle[lit=true,candles=2]`, and hearth/soul-lantern accents. Blend `sitePasses` plazas/roads using mixed `coarse_dirt` / `rooted_dirt` / `cobblestone` and clustered `azalea_leaves` bushes.
-- **Verified 1.21.4 Palette Picks:**
-  - *Medieval Citadel:* `stone_bricks`+`cracked_stone_bricks`+`mossy_stone_bricks` / `calcite`+`white_terracotta` / `stripped_spruce_log` / `deepslate_tile_stairs`
-  - *Dark Gothic:* `deepslate_bricks`+`cracked_deepslate_bricks`+`cobbled_deepslate` / `polished_basalt` / `tuff_bricks` / `red_nether_bricks` + `soul_lantern`
-  - *Steampunk / Tricky Depths:* `tuff_bricks`+`polished_tuff`+`tuff` / `cobbled_deepslate` / `exposed_cut_copper_stairs`+`weathered_cut_copper_stairs` / `oxidized_copper_grate` + `copper_bulb` + `ochre_froglight`
-  - *Pale Amber (1.21.4):* `pale_oak_planks`+`calcite` / `stripped_pale_oak_log` / `tuff_brick_stairs` / `resin_bricks`+`chiseled_resin_bricks` + `pale_hanging_moss`
-  - *Japanese Complex:* `calcite`+`white_concrete` / `stripped_dark_oak_log` / curved `deepslate_tile_stairs` / `mangrove_planks` + `cherry_leaves`
-  - *Arcane / Elven:* `calcite`+`smooth_quartz` / `prismarine_bricks` / `waxed_oxidized_cut_copper_stairs`+`dark_prismarine` / `amethyst_block` + `pearlescent_froglight`
-  - *Modern Campus:* `white_concrete`+`smooth_quartz` / `gray_concrete` / `spruce_planks` soffits / `glass_pane` + `sea_lantern`
-  - *Desert Palace:* `smooth_sandstone`+`cut_sandstone` / `mud_bricks` / `sandstone_stairs` / `dark_prismarine` + `terracotta`
-- **Never Do:** Flat raw `cobblestone`/ore-block walls, flush glass panes with zero frame, identical wall & roof color without trim contrast, or rainbow block noise.
+## Step 3: Mega-Build & Spatial QA Checklist
+1. **Flush Socket Seams:** Carve every connected socket (`doorway`, `hallway`, `wall_walk`, `bridge`) all the way to its module boundary face so adjacent modules connect within `maxGap`.
+2. **Module Margins & Self-Containment:** Keep exterior door stoops and roof eaves `>= 1` block inside each module's `meta.size`, include local `vars`/`palettes`, and keep every `[x, y, z]` strictly in bounds.
+3. **Partitioned Interiors (`zones` + `in_zone`):** Use non-overlapping `zones` + `in_zone` (`clip: "interior"`, `protectShell: true`, `protectOpenings: true`) in keeps/palaces. Detail density stays creative (zero forced furnishing quotas).
+4. **Staircases, Plinths, Windows & Lighting:** Clear `1×2` approach at BOTH bottom and top of every staircase, hollow plinths below floors, air inside `glass_pane` windows, `backingBlock` under gables, and light every interior hall/tower (`darkClusters === 0`).
+5. **Redstone Safety:** Keep `redstone_wire` runs `<= 15` blocks between repeaters, keep fluids away from fragile redstone components, and place comparators beside 2-hopper clocks.
 
-## Mega-Build & Spatial QA Checklist (Verify Before Responding!)
-1. **Flush Socket Seams:** Every declared socket opening (`doorway`, `hallway`, `wall_walk`, `bridge`) must be carved (`air` / doors / gates / stairs) all the way to its module boundary face so connected modules join cleanly within `maxGap`.
-2. **Module Margins & Self-Containment:** Keep exterior door stoops and roof eaves `>= 1` block inside each module's `meta.size`, keep every module self-contained with its own `vars`/`palettes`, and keep every `[x, y, z]` strictly inside bounds.
-3. **Partitioned Interiors (`zones` + `in_zone`):** Divide multi-room keeps/palaces into non-overlapping `zones` (`room`, `hallway`, `stairwell`) with `floorY` & `openings`, and use `in_zone` (`clip: "interior"`, `protectShell: true`, `protectOpenings: true`) so rooms never collide or overwrite walls/doors. Detail level stays creative (zero forced furnishing quotas).
-4. **Staircases, Plinths, Windows & Lighting:** Verify both bottom approach and top landing of every staircase have clear `1x2` walkable space, keep raised plinths hollow below floor level, keep air inside glass windows, add `backingBlock` under gable roofs, and light every interior hall/tower room (`lantern`, `torch`, `soul_lantern`, candles) so zero dark mob-spawn spots remain.
-5. **Technical & Redstone Safety:** Keep `redstone_wire` runs `<= 15` blocks between repeaters, keep fluids strictly separated from fragile redstone components, and place comparators beside 2-hopper clocks.
+---
+
+## Step 4: Full Minecraft `1.21.4` Aesthetics & Architectural Craft Guide
+
+*Grounded in pro builder craft (Grian's silhouette/proportion/depth, BdoubleO100's value-matched layering & texturing, and Keralis's lived-in detailing & three-layer lighting). Keep one cohesive visual language across the entire complex so every wing feels like one real kingdom or campus!*
+
+### 4.1 The 8 Ugly-Build Anti-Patterns & Instant Fixes
+
+| # | Why a Build Looks "Ugly" | Instant Fix |
+|---|---|---|
+| 1 | **Soup Texturing** (mixing diorite, granite, oak, and cobble randomly) | Use **Parent + Child** texturing: 60–75% one dominant Parent block + 25–40% subtle Children of the **same brightness and hue family**. |
+| 2 | **Shoebox Syndrome** (one flat rectangle, 90° box, single roofline) | Build **composite silhouettes**: L/T/U/stepped footprints, projecting bays or towers, and staggered ridge heights. |
+| 3 | **Flat Cardboard Walls** (pillars, walls, glass, doors all on one plane) | Enforce **3-Plane Depth**: Frame/pillars **+1 outward**, wall infill at **0**, glass panes & doors **-1 recessed** inward. |
+| 4 | **Undertone Clashes** (cool blue-gray stone touching harsh bright white or warm orange without intent) | Lock **one undertone temperature** per material family and buffer transitions with a trim/depth break or darker plinth. |
+| 5 | **Flush / Paper-Thin Roofs** (roof stops right at the wall edge) | Always set `overhang >= 1`, contrast roof color against walls, add `backingBlock` + `soffitTrimBlock`, and break long ridges with dormers, gables, or chimneys. |
+| 6 | **Floating / Unanchored Bases** (wood or plaster touching grass directly) | Ground every building with a **heavier, darker stone plinth** (1–2+ blocks tall) plus clustered weathering near ground contact. |
+| 7 | **Torch-Grid Spam** (flat torches every 3 blocks on walls) | Use **Three-Layer Lighting**: hidden ambient glow + hanging `lantern` on `chain` / desk `candle`s + warm fireplace/accent contrast. |
+| 8 | **Void Placement** (isolated structures on flat sterile grass) | Blend `sitePasses` plazas/roads with **curved mixed paths**, courtyards, fountains, custom `azalea_leaves` bushes, and low retaining curbs. |
+
+### 4.2 Core Design System: 60-30-10, Parent/Child Texturing & Gradients
+- **60% Dominant Body:** Walls and primary massing across the complex.
+- **30% Structural Frame & Roof:** Corner towers, pilasters, floor bands, foundation plinths, and roof slopes.
+- **10% Focal Accent & Light:** Banners, oxidized copper highlights, resin bricks, shutters, greenery, and warm/cool light sources. *Restraint makes the 10% sing.*
+- **Parent + Child Texturing:** 1 Parent (60–75%) + 1–2 value- and hue-matched Children (25–40%). Cluster moss/grime/cracks near damp ground, moats, corners, and under eaves — never polka dots!
+- **Value-Matched Gradient Ladders (Dark Base -> Light Upper; feather organically, never straight stripes):**
+  - *Cool Stone:* `cobbled_deepslate` -> `tuff` -> `cobblestone` -> `andesite` -> `stone_bricks` -> `polished_andesite`
+  - *Dark Gothic:* `blackstone` -> `polished_basalt` -> `cobbled_deepslate` -> `cracked_deepslate_bricks` -> `deepslate_bricks` -> `tuff_bricks`
+  - *Warm Earth:* `packed_mud` -> `mud_bricks` -> `terracotta` -> `bricks`
+  - *Pale / White:* `tuff` -> `light_gray_concrete_powder` -> `diorite` -> `calcite` -> `smooth_quartz` -> `white_concrete`
+  - *Copper Aging:* `cut_copper_stairs` -> `exposed_cut_copper_stairs` -> `weathered_cut_copper_stairs` -> `waxed_oxidized_cut_copper_stairs` -> `dark_prismarine`
+  - *Pale Amber (1.21.4):* `tuff_bricks` -> `pale_moss_block` -> `pale_oak_planks` -> `calcite` (+ tight 10% `resin_bricks` / `chiseled_resin_bricks`)
+
+### 4.3 The 7-Step Aesthetic Decision Loop
+1. **Concept & Focal Point:** Name style, mood, and the **hero landmark** (central royal keep, cathedral spire, twin gatehouse, grand pagoda).
+2. **Global 60-30-10 Lock:** Put one verified master palette inside `<slug>.mcassembly.json` and mirror inside each module.
+3. **Skyline & Hierarchy:** Vary wing heights so corner towers, curtain walls, gatehouse, and keep form a stepped pyramid/silhouette against the sky.
+4. **3-Plane Depth:** Pull pillars/buttresses `+1` forward (`box` `mode: "frame"`), run horizontal cornice/floor bands, recess `glass_pane` windows & `door`s `-1` inward with sills/lintels/shutters.
+5. **Roofing & Overhangs:** `compound_roof` with `overhang: 1..2`, contrasting `soffitTrimBlock`, solid `backingBlock`, broken by dormers, turrets, chimneys, or `lightning_rod` finials.
+6. **Three-Layer Lighting:** Ambient hidden glow (`ochre_froglight`, `shroomlight`, `sea_lantern` under carpet, leaves, or `oxidized_copper_grate`) + task fixtures (`lantern[hanging=true]` on `chain`, `candle[lit=true,candles=2]`) + accent glow (`campfire` braziers, `soul_lantern` contrast).
+7. **Site Grounding (`sitePasses`):** Moats, bridges, mixed courtyard paving (`coarse_dirt` + `rooted_dirt` + `cobblestone` + `andesite`), fountains, lamp posts, and clustered `azalea_leaves` / `flowering_azalea_leaves` greenery.
+
+### 4.4 Ten Verified 1.21.4 Master Style Palettes
+
+*Every block ID below is verified in MC 1.21.4 (`mcmeta/blocks.json`).*
+
+1. **Warm Medieval / Storybook Citadel:**
+```json
+{
+  "$plaster": [{ "block": "calcite", "weight": 72 }, { "block": "white_terracotta", "weight": 28 }],
+  "$stone": [{ "block": "stone_bricks", "weight": 65 }, { "block": "cracked_stone_bricks", "weight": 20 }, { "block": "mossy_stone_bricks", "weight": 15 }],
+  "$frame": "stripped_spruce_log",
+  "$roof": "deepslate_tile_stairs",
+  "$roof_trim": "spruce_stairs"
+}
+```
+   *Accent:* `spruce_trapdoor` shutters, `lantern`, `azalea_leaves`. *Avoid:* raw `cobblestone` upper walls.
+
+2. **Dark Gothic / Cathedral & Fortress:**
+```json
+{
+  "$wall": [{ "block": "deepslate_bricks", "weight": 60 }, { "block": "cracked_deepslate_bricks", "weight": 25 }, { "block": "cobbled_deepslate", "weight": 15 }],
+  "$pillar": "polished_basalt",
+  "$trim": "tuff_bricks",
+  "$roof": "deepslate_tile_stairs",
+  "$accent": "red_nether_bricks"
+}
+```
+   *Accent:* pointed gothic `arch`, `iron_bars`, `blackstone` spires, `soul_lantern`. *Avoid:* bright white `diorite` patches.
+
+3. **Tricky Depths / Dwarven & Steampunk (1.21):**
+```json
+{
+  "$wall": [{ "block": "tuff_bricks", "weight": 65 }, { "block": "polished_tuff", "weight": 20 }, { "block": "tuff", "weight": 15 }],
+  "$base": "cobbled_deepslate",
+  "$roof": [{ "block": "exposed_cut_copper_stairs", "weight": 55 }, { "block": "weathered_cut_copper_stairs", "weight": 45 }],
+  "$grate": "oxidized_copper_grate",
+  "$accent": "mud_bricks"
+}
+```
+   *Accent:* backlit `oxidized_copper_grate` over `ochre_froglight`, `copper_bulb[lit=true]`, `chain`.
+
+4. **Pale Amber Sanctuary (1.21.4 Showcase):**
+```json
+{
+  "$wall": [{ "block": "pale_oak_planks", "weight": 68 }, { "block": "calcite", "weight": 32 }],
+  "$frame": "stripped_pale_oak_log",
+  "$roof": "tuff_brick_stairs",
+  "$accent": [{ "block": "resin_bricks", "weight": 75 }, { "block": "chiseled_resin_bricks", "weight": 25 }],
+  "$moss": "pale_moss_block"
+}
+```
+   *Accent:* `pale_hanging_moss`, `closed_eyeblossom` / `open_eyeblossom`, burnt-amber resin arches.
+
+5. **Japanese Pagoda / Cherry Complex:**
+```json
+{
+  "$wall": [{ "block": "calcite", "weight": 65 }, { "block": "white_concrete", "weight": 35 }],
+  "$frame": "stripped_dark_oak_log",
+  "$roof": "deepslate_tile_stairs",
+  "$accent": "mangrove_planks",
+  "$foliage": "cherry_leaves"
+}
+```
+   *Accent:* tiered curved eaves, `bamboo_trapdoor`, `red_nether_bricks` vermilion trim, `lantern`.
+
+6. **Arcane / Elven Fantasy Spire:**
+```json
+{
+  "$wall": [{ "block": "calcite", "weight": 65 }, { "block": "smooth_quartz", "weight": 35 }],
+  "$trim": "prismarine_bricks",
+  "$roof": [{ "block": "waxed_oxidized_cut_copper_stairs", "weight": 60 }, { "block": "dark_prismarine", "weight": 40 }],
+  "$glow": "pearlescent_froglight",
+  "$accent": "amethyst_block"
+}
+```
+   *Accent:* curved `cone` spires (`curve: 0.65`), corbeled observatories, `flowering_azalea_leaves`.
+
+7. **Modern Minimalist Campus / Villa:**
+```json
+{
+  "$wall": [{ "block": "white_concrete", "weight": 70 }, { "block": "smooth_quartz", "weight": 30 }],
+  "$frame": "gray_concrete",
+  "$soffit": "spruce_planks",
+  "$light": "sea_lantern"
+}
+```
+   *Accent:* cantilevered boxes, full-height `glass_pane` curtain walls, manicured `azalea_leaves`.
+
+8. **Nordic / Viking Stronghold:**
+```json
+{
+  "$wall": [{ "block": "packed_mud", "weight": 65 }, { "block": "spruce_planks", "weight": 35 }],
+  "$base": [{ "block": "cobblestone", "weight": 55 }, { "block": "tuff", "weight": 45 }],
+  "$frame": "stripped_spruce_log",
+  "$roof": "dark_oak_stairs"
+}
+```
+   *Accent:* steep sweeping A-frames, `chain`, `iron_bars`, `campfire` braziers, crossed gable beams.
+
+9. **Desert Oasis Sandstone Palace:**
+```json
+{
+  "$wall": [{ "block": "smooth_sandstone", "weight": 68 }, { "block": "cut_sandstone", "weight": 32 }],
+  "$trim": "mud_bricks",
+  "$roof": "sandstone_stairs",
+  "$accent": "dark_prismarine",
+  "$warm_accent": "terracotta"
+}
+```
+   *Accent:* crenellated roofs, shaded `arch` colonnades, oasis `azalea_leaves`.
+
+10. **Rustic Woodland Estate / Village:**
+```json
+{
+  "$wall": [{ "block": "mud_bricks", "weight": 60 }, { "block": "packed_mud", "weight": 40 }],
+  "$base": [{ "block": "mossy_cobblestone", "weight": 55 }, { "block": "mossy_stone_bricks", "weight": 45 }],
+  "$frame": "stripped_spruce_log",
+  "$roof": "dark_oak_stairs",
+  "$chimney": "bricks"
+}
+```
+   *Accent:* deep porches, `barrel`, `flower_pot`, `azalea_leaves`, `lantern`.
+
+### 4.5 DSL `v1.1` Beauty Recipes
+- **3-Plane Timber Frame Wall:** Inner `box` `mode: "walls"` at `[x+1..x2-1]`, outer corner `box` `mode: "frame"` using `$frame` logs at `[x..x2]`.
+- **Recessed Window + Shutters:** Carve opening, `glass_pane` on inner plane, upside-down stair lintel above, stair/slab sill below, open trapdoors on sides.
+- **Multi-Wing Roof:** `compound_roof` with `overhang: 1..2`, contrasting `soffitTrimBlock`, solid `backingBlock`, matching `gableWallBlock`.
+- **Weathered Ground Contact:** Bottom-row `replace` (`chance: 0.25–0.35`) swapping `stone_bricks` -> `mossy_stone_bricks` / `cracked_stone_bricks`.
+- **Hanging Lantern:** `chain` hanging from soffit/beam, `lantern[hanging=true]` directly beneath.
+- **Smoking Chimney / Brazier:** Tapered `bricks`/`tuff_bricks` stack topped with `campfire` wrapped in open `spruce_trapdoor` or `brick_stairs` collar.
+- **Organic Courtyards & Paths:** `scatter` (`density: 0.35–0.55`) mixing `coarse_dirt` / `rooted_dirt` / `cobblestone`, asymmetric `azalea_leaves` + `flowering_azalea_leaves` corner clusters.
+- **Interior Ceilings & Floors:** Exposed `$frame`/stair beams, bordered inlays/carpets, purposeful `bookshelf`/`chiseled_bookshelf`/`lectern`/`barrel`/`flower_pot` clusters.
+
+### 4.6 Eight-Point Visual Beauty Self-Critique Rubric
+When inspecting module PNGs, `_wireframe.png`, `<slug>_preview.png`, and `_focus_*.png` crops, honestly check:
+1. **Silhouette:** Dynamic skyline with stepped wing/tower heights — not uniform boxes?
+2. **60-30-10 Balance:** Calm dominant body (~60%), contrasting frame/roof (~30%), restrained accents (~10%)?
+3. **Texture Cohesion:** Value/undertone harmony, wear clustered near ground/corners/moats (zero polka-dot soup)?
+4. **3-Plane Depth:** Pillars/buttresses forward, windows/doors recessed, horizontal trim bands breaking tall walls?
+5. **Roof Weight & Overhang:** `overhang >= 1`, strong wall/roof contrast, dormers/chimneys/spires breaking long ridges?
+6. **Grounded Plinth:** Heavy anchored bases tied cleanly to courtyard paving & terrain?
+7. **Lighting Atmosphere:** Layered warm/cool fixtures inside halls, gatehouses, towers, and bridges?
+8. **Focal Point:** Clear hero landmark (keep/gatehouse/spire) drawing the eye first?
+**If any 2+ items feel weak**, refine those specific modules/passes, re-run `check` / `render --focus`, and re-inspect before delivering!
+
+### 4.7 Quick "Never Do This" List
+- Never build walls out of `diamond_block`, `emerald_block`, `gold_block`, or raw `cobblestone` alone.
+- Never place bright `white_concrete` flush next to `blackstone` with zero mid-tone trim transition.
+- Never use identical block colors for walls **and** roof without a strong trim separator.
+- Never scatter 5+ unrelated block types evenly across one wall ("rainbow gravel soup").
+- Never place a `glass_pane` flush on the outermost block face without a frame/sill/lintel.
