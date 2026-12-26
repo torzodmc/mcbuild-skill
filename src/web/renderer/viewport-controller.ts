@@ -188,6 +188,7 @@ export class ViewportController {
   private rafId: number | null = null;
   private lastFrameMs = performance.now();
   private lastIdleDrawMs = 0;
+  private lastHoverRaycastMs = 0;
   private dirtyRender = true;
   private pointerLocked = false;
   private resizeObserver: ResizeObserver;
@@ -216,7 +217,7 @@ export class ViewportController {
     const glOpts: WebGLContextAttributes = {
       antialias: true,
       alpha: false,
-      preserveDrawingBuffer: true,
+      preserveDrawingBuffer: false,
       powerPreference: 'high-performance',
     };
     const gl2 = canvas.getContext('webgl2', glOpts);
@@ -282,7 +283,9 @@ export class ViewportController {
   }
 
   private resizeCanvas(): void {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const isMegaBuild = Boolean(this.grid && this.grid.volume > 1_000_000);
+    const maxDpr = isMegaBuild ? 1.35 : 2;
+    const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
     const width = Math.max(1, Math.floor(this.canvas.clientWidth * dpr));
     const height = Math.max(1, Math.floor(this.canvas.clientHeight * dpr));
     if (this.canvas.width !== width || this.canvas.height !== height) {
@@ -296,6 +299,7 @@ export class ViewportController {
 
   setGrid(grid: VoxelVolume, yRange?: [number, number], autoFrame = false): void {
     this.grid = grid;
+    this.resizeCanvas();
     if (yRange) {
       this.yRange = yRange;
     } else {
@@ -598,26 +602,27 @@ export class ViewportController {
 
   respawnWalk(): void {
     if (!this.grid) return;
-    const [sx, sy, sz] = this.grid.size;
+    const [sx, , sz] = this.grid.size;
     let spawnDoor: { x: number; y: number; z: number; facing: string } | null = null;
-    for (let y = 0; y < sy && !spawnDoor; y++) {
-      for (let z = 0; z < sz && !spawnDoor; z++) {
-        for (let x = 0; x < sx && !spawnDoor; x++) {
-          const st = this.grid.get(x, y, z);
-          if (st.name.endsWith('_door') && st.properties.half === 'lower') {
-            spawnDoor = { x, y, z, facing: st.properties.facing ?? 'south' };
-          }
+    const hasLowerDoor = this.grid.palette.some(
+      (st) => st.name.endsWith('_door') && st.properties.half === 'lower'
+    );
+    if (hasLowerDoor) {
+      this.grid.forEachNonAir((x, y, z, st) => {
+        if (!spawnDoor && st.name.endsWith('_door') && st.properties.half === 'lower') {
+          spawnDoor = { x, y, z, facing: st.properties.facing ?? 'south' };
         }
-      }
+      });
     }
 
-    if (spawnDoor) {
-      const f = spawnDoor.facing;
+    const foundDoor = spawnDoor as { x: number; y: number; z: number; facing: string } | null;
+    if (foundDoor) {
+      const f = foundDoor.facing;
       const fx = f === 'east' ? 1 : f === 'west' ? -1 : 0;
       const fz = f === 'south' ? 1 : f === 'north' ? -1 : 0;
-      const px = spawnDoor.x + 0.5 + fx * 2.5;
-      const pz = spawnDoor.z + 0.5 + fz * 2.5;
-      const feetY = Math.max(spawnDoor.y, this.findGroundTopAt(px, spawnDoor.y + 1.5, pz));
+      const px = foundDoor.x + 0.5 + fx * 2.5;
+      const pz = foundDoor.z + 0.5 + fz * 2.5;
+      const feetY = Math.max(foundDoor.y, this.findGroundTopAt(px, foundDoor.y + 1.5, pz));
       vec3.set(this.flyPos, px, feetY + 1.62, pz);
       this.flyYaw = Math.atan2(-fx, -fz);
       this.flyPitch = 0.04;
@@ -1102,7 +1107,10 @@ export class ViewportController {
 
     if (e.pointerType === 'touch') return;
 
-    // Hover raycast (mouse only)
+    // Throttled hover raycast (mouse only; prevents 120Hz DDA overhead on massive 256^3 builds!)
+    const nowMs = performance.now();
+    if (nowMs - this.lastHoverRaycastMs < 50) return;
+    this.lastHoverRaycastMs = nowMs;
     const hit = this.raycastBlock(e.clientX, e.clientY);
     const nextHover = hit ? hit.pos : null;
     const changed =

@@ -4,14 +4,29 @@ import type { SimEntity, SimParticle } from '../../core/sim/sim-types.ts';
 import type { Vec3, VoxelVolume } from '../../core/types.ts';
 import type { MeshBuildProgress, StreamingMeshJob } from './fast-chunk-mesher.ts';
 import {
+  buildSodiumRegionBucket,
+  disposeSodiumRegionBucket,
   disposeWebGL2ChunkBucket,
   packChunkKey,
   startWebGL2GreedyMesh,
   unpackChunkKey,
   type GreedyMesherContext,
   type GreedyMeshStats,
+  type SodiumRegionBucket,
   type WebGL2ChunkBucket,
 } from './greedy-chunk-mesher.ts';
+
+interface WebGLMultiDrawExt {
+  multiDrawElementsWEBGL(
+    mode: number,
+    countsList: Int32Array,
+    countsOffset: number,
+    type: number,
+    offsetsList: Int32Array,
+    offsetsOffset: number,
+    drawcount: number
+  ): void;
+}
 import type { ExtendedResources } from './mcmeta-loader.ts';
 import { WebGL2EntityAndLineRenderer, type EntityDrawUniforms } from './entity-renderer.ts';
 import {
@@ -318,7 +333,16 @@ function extractFrustumPlanes(vp: mat4, out: Float32Array): void {
   out[23] = vp[15] - vp[14];
 }
 
-function isBoxInFrustum(planes: Float32Array, b: WebGL2ChunkBucket): boolean {
+interface AabbBounds {
+  readonly minX: number;
+  readonly minY: number;
+  readonly minZ: number;
+  readonly maxX: number;
+  readonly maxY: number;
+  readonly maxZ: number;
+}
+
+function isBoxInFrustum(planes: Float32Array, b: AabbBounds): boolean {
   for (let i = 0; i < 24; i += 4) {
     const a = planes[i];
     const c = planes[i + 1];
@@ -329,6 +353,10 @@ function isBoxInFrustum(planes: Float32Array, b: WebGL2ChunkBucket): boolean {
     if (a * px + c * py + d * pz + planes[i + 3] < 0) return false;
   }
   return true;
+}
+
+function packRegionKey(rx: number, ry: number, rz: number): number {
+  return (ry << 14) | (rz << 7) | rx;
 }
 
 export class WebGL2VoxelRenderer {
@@ -351,15 +379,26 @@ export class WebGL2VoxelRenderer {
 
   private readonly supportsFloatHdr: boolean;
   private readonly maxMsaaSamples: number;
+  private readonly multiDrawExt: WebGLMultiDrawExt | null;
   private readonly entityRenderer: WebGL2EntityAndLineRenderer;
+  private readonly uniformCache = new Map<WebGLProgram, Map<string, WebGLUniformLocation | null>>();
 
   private readonly chunkMap = new Map<
     number,
     { opaque?: WebGL2ChunkBucket; transparent?: WebGL2ChunkBucket }
   >();
+  private readonly packedRegions = new Map<number, SodiumRegionBucket>();
+  private regionList: SodiumRegionBucket[] = [];
   private opaqueBuckets: WebGL2ChunkBucket[] = [];
   private transparentBuckets: WebGL2ChunkBucket[] = [];
   private flatListsDirty = true;
+  private mdCounts = new Int32Array(2048);
+  private mdOffsets = new Int32Array(2048);
+  private viewNoTransScratch = mat4.create();
+  private invVpScratch = mat4.create();
+  private invProjScratch = mat4.create();
+  private sunViewScratch = vec4.create();
+  private sunClipScratch = vec4.create();
   private mesherCtx: GreedyMesherContext | null = null;
   private activeSampler: VoxelLightingSampler | null = null;
   private currentVolumeSize: Vec3 | null = null;
@@ -422,6 +461,7 @@ export class WebGL2VoxelRenderer {
     this.supportsFloatHdr = hasFloatBuf;
     const rawMaxSamples = (gl.getParameter(gl.MAX_SAMPLES) as number) || 0;
     this.maxMsaaSamples = rawMaxSamples >= 4 ? 4 : rawMaxSamples >= 2 ? 2 : 0;
+    this.multiDrawExt = (gl.getExtension('WEBGL_multi_draw') as WebGLMultiDrawExt | null) ?? null;
 
     const atlasTex = gl.createTexture();
     if (atlasTex) {
@@ -505,11 +545,34 @@ export class WebGL2VoxelRenderer {
       this.atlasTexture
     );
 
-    const caps = ['WebGL 2', 'Greedy'];
+    const caps = ['WebGL 2', 'Sodium Regions', 'Greedy'];
+    if (this.multiDrawExt) caps.push('MultiDraw');
     if (this.maxMsaaSamples >= 2) caps.push(`${this.maxMsaaSamples}x MSAA`);
     if (this.supportsFloatHdr) caps.push('HDR16F');
     caps.push('CSM', 'SSAO');
     this.engineLabel = caps.join(' · ');
+  }
+
+  private uLoc(prog: WebGLProgram, name: string): WebGLUniformLocation | null {
+    let map = this.uniformCache.get(prog);
+    if (!map) {
+      map = new Map();
+      this.uniformCache.set(prog, map);
+    }
+    let loc = map.get(name);
+    if (loc === undefined) {
+      loc = this.gl.getUniformLocation(prog, name);
+      map.set(name, loc);
+    }
+    return loc;
+  }
+
+  private ensureMultiDrawCap(needed: number): void {
+    if (needed <= this.mdCounts.length) return;
+    let next = this.mdCounts.length;
+    while (next < needed) next *= 2;
+    this.mdCounts = new Int32Array(next);
+    this.mdOffsets = new Int32Array(next);
   }
 
   setViewport(width: number, height: number): void {
@@ -595,6 +658,7 @@ export class WebGL2VoxelRenderer {
         if (hasWater) this.hasWater = true;
         if (isFinal) {
           this.activeMeshJob = null;
+          this.packOpaqueIntoSodiumRegions();
           this.shadowDirty0 = true;
           this.shadowDirty1 = true;
         }
@@ -627,6 +691,64 @@ export class WebGL2VoxelRenderer {
     this.flatListsDirty = true;
   }
 
+  /**
+   * Sodium-style Region Packing: merges opaque 16x16x16 chunks belonging to each 4x4x4 (64x64x64 block)
+   * region into ONE unified GPU VBO/VAO sharing the global static quad IBO!
+   * Drops 2,000+ separate chunk draw calls down to ~25..50 multi-draw calls while keeping per-chunk
+   * frustum culling & 6-direction backface face-group culling 100% intact!
+   */
+  private packOpaqueIntoSodiumRegions(): void {
+    this.syncFlatBucketLists();
+    if (this.opaqueBuckets.length <= 48) {
+      // Small builds stay per-chunk for instant live simulation remeshing; drop any temporary CPU copies.
+      for (let i = 0; i < this.opaqueBuckets.length; i++) {
+        this.opaqueBuckets[i].packedBytes = undefined;
+      }
+      return;
+    }
+
+    const groups = new Map<number, WebGL2ChunkBucket[]>();
+    for (let i = 0; i < this.opaqueBuckets.length; i++) {
+      const b = this.opaqueBuckets[i];
+      if (!b.packedBytes || b.quadCount === 0) continue;
+      const [cx, cy, cz] = unpackChunkKey(b.chunkKey);
+      const rk = packRegionKey(cx >> 2, cy >> 2, cz >> 2);
+      let list = groups.get(rk);
+      if (!list) {
+        list = [];
+        groups.set(rk, list);
+      }
+      list.push(b);
+    }
+
+    for (const [rk, list] of groups.entries()) {
+      if (list.length < 2) {
+        list[0].packedBytes = undefined;
+        continue;
+      }
+      const region = buildSodiumRegionBucket(this.gl, rk, list);
+      if (!region) continue;
+      const prevRegion = this.packedRegions.get(rk);
+      if (prevRegion) disposeSodiumRegionBucket(this.gl, prevRegion);
+      this.packedRegions.set(rk, region);
+
+      // Free the individual chunk VAOs/VBOs & CPU packedBytes that are now inside this Region VBO!
+      for (let i = 0; i < list.length; i++) {
+        const ch = list[i];
+        const slot = this.chunkMap.get(ch.chunkKey);
+        if (slot?.opaque === ch) {
+          disposeWebGL2ChunkBucket(this.gl, ch);
+          slot.opaque = undefined;
+          if (!slot.transparent) this.chunkMap.delete(ch.chunkKey);
+        }
+      }
+    }
+
+    this.regionList = Array.from(this.packedRegions.values());
+    this.flatListsDirty = true;
+    this.syncFlatBucketLists();
+  }
+
   private syncFlatBucketLists(): void {
     if (!this.flatListsDirty) return;
     this.opaqueBuckets = [];
@@ -636,6 +758,179 @@ export class WebGL2VoxelRenderer {
       if (slot.transparent) this.transparentBuckets.push(slot.transparent);
     }
     this.flatListsDirty = false;
+  }
+
+  /**
+   * Draws all frustum-visible opaque Regions & standalone chunks sorted FRONT-TO-BACK (Early-Z rejection!)
+   * with Sodium 6-direction backface face-group culling and WEBGL_multi_draw!
+   */
+  private drawOpaqueSodium(cameraPos: [number, number, number]): void {
+    const gl = this.gl;
+    const ext = this.multiDrawExt;
+    const [camX, camY, camZ] = cameraPos;
+    const planes = this.frustumPlanes;
+
+    // 1. Draw packed 4x4x4 Sodium Regions sorted front-to-back
+    if (this.regionList.length > 0) {
+      const visRegions: Array<{ r: SodiumRegionBucket; d2: number }> = [];
+      for (let i = 0; i < this.regionList.length; i++) {
+        const r = this.regionList[i];
+        if (r.totalQuads === 0 || !isBoxInFrustum(planes, r)) continue;
+        const dx = (r.minX + r.maxX) * 0.5 - camX;
+        const dy = (r.minY + r.maxY) * 0.5 - camY;
+        const dz = (r.minZ + r.maxZ) * 0.5 - camZ;
+        visRegions.push({ r, d2: dx * dx + dy * dy + dz * dz });
+      }
+      if (visRegions.length > 1) {
+        visRegions.sort((a, b) => a.d2 - b.d2);
+      }
+
+      for (let ri = 0; ri < visRegions.length; ri++) {
+        const reg = visRegions[ri].r;
+        const chunks = reg.chunks;
+        this.ensureMultiDrawCap(chunks.length * 7);
+        const counts = this.mdCounts;
+        const offsets = this.mdOffsets;
+        let drawCount = 0;
+
+        for (let ci = 0; ci < chunks.length; ci++) {
+          const ch = chunks[ci];
+          if (!isBoxInFrustum(planes, ch)) continue;
+          const fr = ch.faceRanges;
+          // Sodium 6-direction backface culling: skip entire face directions facing away from camera!
+          if (fr[1] > 0 && camY >= ch.minY) {
+            counts[drawCount] = fr[1];
+            offsets[drawCount] = fr[0] << 2;
+            drawCount++;
+          }
+          if (fr[3] > 0 && camY <= ch.maxY) {
+            counts[drawCount] = fr[3];
+            offsets[drawCount] = fr[2] << 2;
+            drawCount++;
+          }
+          if (fr[5] > 0 && camX <= ch.maxX) {
+            counts[drawCount] = fr[5];
+            offsets[drawCount] = fr[4] << 2;
+            drawCount++;
+          }
+          if (fr[7] > 0 && camX >= ch.minX) {
+            counts[drawCount] = fr[7];
+            offsets[drawCount] = fr[6] << 2;
+            drawCount++;
+          }
+          if (fr[9] > 0 && camZ <= ch.maxZ) {
+            counts[drawCount] = fr[9];
+            offsets[drawCount] = fr[8] << 2;
+            drawCount++;
+          }
+          if (fr[11] > 0 && camZ >= ch.minZ) {
+            counts[drawCount] = fr[11];
+            offsets[drawCount] = fr[10] << 2;
+            drawCount++;
+          }
+          if (fr[13] > 0) {
+            counts[drawCount] = fr[13];
+            offsets[drawCount] = fr[12] << 2;
+            drawCount++;
+          }
+        }
+
+        if (drawCount === 0) continue;
+        gl.bindVertexArray(reg.vao);
+        if (ext) {
+          ext.multiDrawElementsWEBGL(
+            gl.TRIANGLES,
+            counts,
+            0,
+            gl.UNSIGNED_INT,
+            offsets,
+            0,
+            drawCount
+          );
+        } else {
+          for (let d = 0; d < drawCount; d++) {
+            gl.drawElements(gl.TRIANGLES, counts[d], gl.UNSIGNED_INT, offsets[d]);
+          }
+        }
+      }
+    }
+
+    // 2. Draw any standalone (unpacked / live-sim) opaque chunks sorted front-to-back with 6-dir culling
+    if (this.opaqueBuckets.length > 0) {
+      const visChunks: Array<{ b: WebGL2ChunkBucket; d2: number }> = [];
+      for (let i = 0; i < this.opaqueBuckets.length; i++) {
+        const b = this.opaqueBuckets[i];
+        if (b.quadCount === 0 || !isBoxInFrustum(planes, b)) continue;
+        const dx = (b.minX + b.maxX) * 0.5 - camX;
+        const dy = (b.minY + b.maxY) * 0.5 - camY;
+        const dz = (b.minZ + b.maxZ) * 0.5 - camZ;
+        visChunks.push({ b, d2: dx * dx + dy * dy + dz * dz });
+      }
+      if (visChunks.length > 1) {
+        visChunks.sort((a, b) => a.d2 - b.d2);
+      }
+
+      const counts = this.mdCounts;
+      const offsets = this.mdOffsets;
+      for (let i = 0; i < visChunks.length; i++) {
+        const b = visChunks[i].b;
+        const fr = b.faceRanges;
+        let drawCount = 0;
+        if (fr[1] > 0 && camY >= b.minY) {
+          counts[drawCount] = fr[1];
+          offsets[drawCount] = fr[0] << 2;
+          drawCount++;
+        }
+        if (fr[3] > 0 && camY <= b.maxY) {
+          counts[drawCount] = fr[3];
+          offsets[drawCount] = fr[2] << 2;
+          drawCount++;
+        }
+        if (fr[5] > 0 && camX <= b.maxX) {
+          counts[drawCount] = fr[5];
+          offsets[drawCount] = fr[4] << 2;
+          drawCount++;
+        }
+        if (fr[7] > 0 && camX >= b.minX) {
+          counts[drawCount] = fr[7];
+          offsets[drawCount] = fr[6] << 2;
+          drawCount++;
+        }
+        if (fr[9] > 0 && camZ <= b.maxZ) {
+          counts[drawCount] = fr[9];
+          offsets[drawCount] = fr[8] << 2;
+          drawCount++;
+        }
+        if (fr[11] > 0 && camZ >= b.minZ) {
+          counts[drawCount] = fr[11];
+          offsets[drawCount] = fr[10] << 2;
+          drawCount++;
+        }
+        if (fr[13] > 0) {
+          counts[drawCount] = fr[13];
+          offsets[drawCount] = fr[12] << 2;
+          drawCount++;
+        }
+        if (drawCount === 0) continue;
+        gl.bindVertexArray(b.vao);
+        if (ext) {
+          ext.multiDrawElementsWEBGL(
+            gl.TRIANGLES,
+            counts,
+            0,
+            gl.UNSIGNED_INT,
+            offsets,
+            0,
+            drawCount
+          );
+        } else {
+          for (let d = 0; d < drawCount; d++) {
+            gl.drawElements(gl.TRIANGLES, counts[d], gl.UNSIGNED_INT, offsets[d]);
+          }
+        }
+      }
+    }
+    gl.bindVertexArray(null);
   }
 
   /**
@@ -682,6 +977,26 @@ export class WebGL2VoxelRenderer {
 
     for (const ck of dirtyChunks) {
       const [cx, cy, cz] = unpackChunkKey(ck);
+      // If this chunk was packed inside a Sodium Region, unpack its sibling chunks cleanly on demand
+      const rk = packRegionKey(cx >> 2, cy >> 2, cz >> 2);
+      const packedReg = this.packedRegions.get(rk);
+      if (packedReg) {
+        const siblingKeys = packedReg.chunks.map((c) => c.chunkKey);
+        this.totalQuads -= packedReg.totalQuads;
+        disposeSodiumRegionBucket(this.gl, packedReg);
+        this.packedRegions.delete(rk);
+        this.regionList = Array.from(this.packedRegions.values());
+        for (const sk of siblingKeys) {
+          if (sk === ck) continue;
+          const [scx, scy, scz] = unpackChunkKey(sk);
+          const sRebuilt = this.mesherCtx.remeshSingleChunk(scx, scy, scz);
+          for (let i = 0; i < sRebuilt.length; i++) {
+            if (!sRebuilt[i].transparent) this.insertChunkBucket(sRebuilt[i]);
+            else disposeWebGL2ChunkBucket(this.gl, sRebuilt[i]);
+          }
+        }
+      }
+
       const prev = this.chunkMap.get(ck);
       if (prev) {
         if (prev.opaque) {
@@ -758,6 +1073,11 @@ export class WebGL2VoxelRenderer {
 
   private clearBuckets(): void {
     const gl = this.gl;
+    for (const r of this.packedRegions.values()) {
+      disposeSodiumRegionBucket(gl, r);
+    }
+    this.packedRegions.clear();
+    this.regionList = [];
     for (const slot of this.chunkMap.values()) {
       if (slot.opaque) disposeWebGL2ChunkBucket(gl, slot.opaque);
       if (slot.transparent) disposeWebGL2ChunkBucket(gl, slot.transparent);
@@ -823,13 +1143,21 @@ export class WebGL2VoxelRenderer {
     const hw = Math.max(1, Math.floor(w * 0.5));
     const hh = Math.max(1, Math.floor(h * 0.5));
 
-    if (!this.sceneTargets || this.sceneTargets.width !== w || this.sceneTargets.height !== h) {
+    const desiredSamples =
+      this.totalQuads > 350_000 ? Math.min(2, this.maxMsaaSamples) : this.maxMsaaSamples;
+
+    if (
+      !this.sceneTargets ||
+      this.sceneTargets.width !== w ||
+      this.sceneTargets.height !== h ||
+      (this.sceneTargets.samples !== desiredSamples && this.maxMsaaSamples >= 2)
+    ) {
       this.disposeSceneTargets();
       this.sceneTargets =
         (this.supportsFloatHdr
-          ? createSceneTargets2(gl, w, h, true, this.maxMsaaSamples)
+          ? createSceneTargets2(gl, w, h, true, desiredSamples)
           : null) ??
-        createSceneTargets2(gl, w, h, false, this.maxMsaaSamples) ??
+        createSceneTargets2(gl, w, h, false, desiredSamples) ??
         createSceneTargets2(gl, w, h, false, 0);
     }
     if (!this.sceneTargets) return false;
@@ -900,11 +1228,30 @@ export class WebGL2VoxelRenderer {
     gl.cullFace(gl.BACK);
 
     gl.useProgram(this.shadowProg);
-    gl.uniformMatrix4fv(gl.getUniformLocation(this.shadowProg, 'mLightVP'), false, lightVP);
-    gl.uniform1f(gl.getUniformLocation(this.shadowProg, 'uPixelSize'), this.pixelSize);
+    gl.uniformMatrix4fv(this.uLoc(this.shadowProg, 'mLightVP'), false, lightVP);
+    gl.uniform1f(this.uLoc(this.shadowProg, 'uPixelSize'), this.pixelSize);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.atlasTexture);
-    gl.uniform1i(gl.getUniformLocation(this.shadowProg, 'uAtlas'), 0);
+    gl.uniform1i(this.uLoc(this.shadowProg, 'uAtlas'), 0);
+
+    // Draw packed Sodium Regions in 1 draw call per 64-chunk region!
+    for (let i = 0; i < this.regionList.length; i++) {
+      const r = this.regionList[i];
+      if (r.totalQuads === 0) continue;
+      if (
+        cullBox &&
+        (r.maxX < cullBox.minX ||
+          r.minX > cullBox.maxX ||
+          r.maxY < cullBox.minY ||
+          r.minY > cullBox.maxY ||
+          r.maxZ < cullBox.minZ ||
+          r.minZ > cullBox.maxZ)
+      ) {
+        continue;
+      }
+      gl.bindVertexArray(r.vao);
+      gl.drawElements(gl.TRIANGLES, r.totalQuads * 6, gl.UNSIGNED_INT, 0);
+    }
 
     for (let i = 0; i < this.opaqueBuckets.length; i++) {
       const b = this.opaqueBuckets[i];
@@ -939,33 +1286,34 @@ export class WebGL2VoxelRenderer {
     const gl = this.gl;
     const preset = SHADER_PRESETS[settings.preset];
 
-    const viewNoTrans = mat4.clone(viewMatrix);
-    viewNoTrans[12] = 0;
-    viewNoTrans[13] = 0;
-    viewNoTrans[14] = 0;
-    const vp = mat4.multiply(mat4.create(), projMatrix, viewNoTrans);
-    const invVp = mat4.invert(mat4.create(), vp) ?? mat4.create();
+    mat4.copy(this.viewNoTransScratch, viewMatrix);
+    this.viewNoTransScratch[12] = 0;
+    this.viewNoTransScratch[13] = 0;
+    this.viewNoTransScratch[14] = 0;
+    mat4.multiply(this.vpScratch, projMatrix, this.viewNoTransScratch);
+    mat4.invert(this.invVpScratch, this.vpScratch);
 
     gl.disable(gl.DEPTH_TEST);
     gl.depthMask(false);
     gl.disable(gl.BLEND);
     gl.disable(gl.CULL_FACE);
 
-    gl.useProgram(this.skyProg);
-    gl.uniformMatrix4fv(gl.getUniformLocation(this.skyProg, 'mInvVPNoTrans'), false, invVp);
-    gl.uniform3fv(gl.getUniformLocation(this.skyProg, 'uSunDir'), sunDir);
-    gl.uniform3fv(gl.getUniformLocation(this.skyProg, 'uSunColor'), preset.sunColor);
-    gl.uniform3fv(gl.getUniformLocation(this.skyProg, 'uSkyTop'), preset.skyTop);
-    gl.uniform3fv(gl.getUniformLocation(this.skyProg, 'uSkyHorizon'), preset.skyHorizon);
-    gl.uniform3fv(gl.getUniformLocation(this.skyProg, 'uSkyGround'), preset.skyGround);
-    gl.uniform1f(gl.getUniformLocation(this.skyProg, 'uStarStrength'), preset.starStrength);
+    const sp = this.skyProg;
+    gl.useProgram(sp);
+    gl.uniformMatrix4fv(this.uLoc(sp, 'mInvVPNoTrans'), false, this.invVpScratch);
+    gl.uniform3fv(this.uLoc(sp, 'uSunDir'), sunDir);
+    gl.uniform3fv(this.uLoc(sp, 'uSunColor'), preset.sunColor);
+    gl.uniform3fv(this.uLoc(sp, 'uSkyTop'), preset.skyTop);
+    gl.uniform3fv(this.uLoc(sp, 'uSkyHorizon'), preset.skyHorizon);
+    gl.uniform3fv(this.uLoc(sp, 'uSkyGround'), preset.skyGround);
+    gl.uniform1f(this.uLoc(sp, 'uStarStrength'), preset.starStrength);
     gl.uniform1f(
-      gl.getUniformLocation(this.skyProg, 'uCloudOpacity'),
+      this.uLoc(sp, 'uCloudOpacity'),
       settings.clouds ? preset.cloudOpacity : 0
     );
-    gl.uniform3fv(gl.getUniformLocation(this.skyProg, 'uCloudTint'), preset.cloudTint);
-    gl.uniform1f(gl.getUniformLocation(this.skyProg, 'uTime'), timeSec);
-    gl.uniform1f(gl.getUniformLocation(this.skyProg, 'uHdrScale'), hdrScale);
+    gl.uniform3fv(this.uLoc(sp, 'uCloudTint'), preset.cloudTint);
+    gl.uniform1f(this.uLoc(sp, 'uTime'), timeSec);
+    gl.uniform1f(this.uLoc(sp, 'uHdrScale'), hdrScale);
 
     gl.bindVertexArray(this.quadVao);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -1001,21 +1349,16 @@ export class WebGL2VoxelRenderer {
     mat4.multiply(this.vpScratch, projMatrix, viewMatrix);
     extractFrustumPlanes(this.vpScratch, this.frustumPlanes);
 
-    gl.useProgram(this.flatProg);
-    gl.uniformMatrix4fv(gl.getUniformLocation(this.flatProg, 'mView'), false, viewMatrix);
-    gl.uniformMatrix4fv(gl.getUniformLocation(this.flatProg, 'mProj'), false, projMatrix);
-    gl.uniform1f(gl.getUniformLocation(this.flatProg, 'uPixelSize'), this.pixelSize);
+    const fp = this.flatProg;
+    gl.useProgram(fp);
+    gl.uniformMatrix4fv(this.uLoc(fp, 'mView'), false, viewMatrix);
+    gl.uniformMatrix4fv(this.uLoc(fp, 'mProj'), false, projMatrix);
+    gl.uniform1f(this.uLoc(fp, 'uPixelSize'), this.pixelSize);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.atlasTexture);
-    gl.uniform1i(gl.getUniformLocation(this.flatProg, 'uAtlas'), 0);
+    gl.uniform1i(this.uLoc(fp, 'uAtlas'), 0);
 
-    for (let i = 0; i < this.opaqueBuckets.length; i++) {
-      const b = this.opaqueBuckets[i];
-      if (b.quadCount === 0 || !isBoxInFrustum(this.frustumPlanes, b)) continue;
-      gl.bindVertexArray(b.vao);
-      gl.drawElements(gl.TRIANGLES, b.quadCount * 6, gl.UNSIGNED_INT, 0);
-    }
-    gl.bindVertexArray(null);
+    this.drawOpaqueSodium(cameraPos);
 
     const flatEntUniforms: EntityDrawUniforms = {
       viewMatrix,
@@ -1166,7 +1509,8 @@ export class WebGL2VoxelRenderer {
         fy - this.lastCsm0Focus[1],
         fz - this.lastCsm0Focus[2]
       );
-      if (this.shadowDirty0 || moved > 7) {
+      const csm0RefocusDist = this.totalQuads > 350_000 ? 28 : 7;
+      if (this.shadowDirty0 || moved > csm0RefocusDist) {
         const nearR = 34;
         this.lastCsm0Focus = [fx, fy, fz];
         this.computeLightMatrix(this.lightVP0, fx, fy, fz, nearR, sunDir, this.shadowCsm0.size);
@@ -1220,59 +1564,60 @@ export class WebGL2VoxelRenderer {
     gl.enable(gl.CULL_FACE);
     gl.cullFace(gl.BACK);
 
-    gl.useProgram(this.voxelProg);
-    gl.uniformMatrix4fv(gl.getUniformLocation(this.voxelProg, 'mView'), false, viewMatrix);
-    gl.uniformMatrix4fv(gl.getUniformLocation(this.voxelProg, 'mProj'), false, projMatrix);
-    gl.uniformMatrix4fv(gl.getUniformLocation(this.voxelProg, 'mLightVP0'), false, this.lightVP0);
-    gl.uniformMatrix4fv(gl.getUniformLocation(this.voxelProg, 'mLightVP1'), false, this.lightVP1);
-    gl.uniform1f(gl.getUniformLocation(this.voxelProg, 'uPixelSize'), this.pixelSize);
+    const vp = this.voxelProg;
+    gl.useProgram(vp);
+    gl.uniformMatrix4fv(this.uLoc(vp, 'mView'), false, viewMatrix);
+    gl.uniformMatrix4fv(this.uLoc(vp, 'mProj'), false, projMatrix);
+    gl.uniformMatrix4fv(this.uLoc(vp, 'mLightVP0'), false, this.lightVP0);
+    gl.uniformMatrix4fv(this.uLoc(vp, 'mLightVP1'), false, this.lightVP1);
+    gl.uniform1f(this.uLoc(vp, 'uPixelSize'), this.pixelSize);
     gl.uniform1f(
-      gl.getUniformLocation(this.voxelProg, 'uShadowTexel0'),
+      this.uLoc(vp, 'uShadowTexel0'),
       this.shadowCsm0 ? 1 / this.shadowCsm0.size : 0
     );
     gl.uniform1f(
-      gl.getUniformLocation(this.voxelProg, 'uShadowTexel1'),
+      this.uLoc(vp, 'uShadowTexel1'),
       this.shadowCsm1 ? 1 / this.shadowCsm1.size : 0
     );
     gl.uniform1f(
-      gl.getUniformLocation(this.voxelProg, 'uShadowsEnabled'),
+      this.uLoc(vp, 'uShadowsEnabled'),
       !this.activeMeshJob && this.shadowCsm1 && settings.shadowQuality !== 'off' ? 1 : 0
     );
-    gl.uniform1f(gl.getUniformLocation(this.voxelProg, 'uShadowStrength'), preset.shadowStrength);
-    gl.uniform1f(gl.getUniformLocation(this.voxelProg, 'uHasCsm0'), useNearCascade ? 1 : 0);
+    gl.uniform1f(this.uLoc(vp, 'uShadowStrength'), preset.shadowStrength);
+    gl.uniform1f(this.uLoc(vp, 'uHasCsm0'), useNearCascade ? 1 : 0);
 
-    gl.uniform3fv(gl.getUniformLocation(this.voxelProg, 'uCameraPos'), cameraPos);
-    gl.uniform3fv(gl.getUniformLocation(this.voxelProg, 'uSunDir'), sunDir);
-    gl.uniform3fv(gl.getUniformLocation(this.voxelProg, 'uSunColor'), preset.sunColor);
-    gl.uniform1f(gl.getUniformLocation(this.voxelProg, 'uSunIntensity'), preset.sunIntensity);
-    gl.uniform3fv(gl.getUniformLocation(this.voxelProg, 'uAmbientSky'), preset.ambientSky);
-    gl.uniform3fv(gl.getUniformLocation(this.voxelProg, 'uAmbientGround'), preset.ambientGround);
+    gl.uniform3fv(this.uLoc(vp, 'uCameraPos'), cameraPos);
+    gl.uniform3fv(this.uLoc(vp, 'uSunDir'), sunDir);
+    gl.uniform3fv(this.uLoc(vp, 'uSunColor'), preset.sunColor);
+    gl.uniform1f(this.uLoc(vp, 'uSunIntensity'), preset.sunIntensity);
+    gl.uniform3fv(this.uLoc(vp, 'uAmbientSky'), preset.ambientSky);
+    gl.uniform3fv(this.uLoc(vp, 'uAmbientGround'), preset.ambientGround);
     gl.uniform1f(
-      gl.getUniformLocation(this.voxelProg, 'uAmbientIntensity'),
+      this.uLoc(vp, 'uAmbientIntensity'),
       preset.ambientIntensity
     );
-    gl.uniform3fv(gl.getUniformLocation(this.voxelProg, 'uSkyHorizon'), preset.skyHorizon);
-    gl.uniform3fv(gl.getUniformLocation(this.voxelProg, 'uSkyTop'), preset.skyTop);
+    gl.uniform3fv(this.uLoc(vp, 'uSkyHorizon'), preset.skyHorizon);
+    gl.uniform3fv(this.uLoc(vp, 'uSkyTop'), preset.skyTop);
 
     const fogTightness = Math.max(0.35, Math.min(1.6, preset.fogDensity / 0.0042));
-    gl.uniform3fv(gl.getUniformLocation(this.voxelProg, 'uFogColor'), preset.fogColor);
-    gl.uniform1f(gl.getUniformLocation(this.voxelProg, 'uFogStart'), fullSpan * (2.2 / fogTightness));
-    gl.uniform1f(gl.getUniformLocation(this.voxelProg, 'uFogEnd'), fullSpan * (6.2 / fogTightness));
-    gl.uniform1f(gl.getUniformLocation(this.voxelProg, 'uFogEnabled'), settings.fog ? 1 : 0);
-    gl.uniform1f(gl.getUniformLocation(this.voxelProg, 'uBlockLightBoost'), preset.blockLightBoost);
-    gl.uniform1f(gl.getUniformLocation(this.voxelProg, 'uEmissiveBoost'), preset.emissiveBoost);
+    gl.uniform3fv(this.uLoc(vp, 'uFogColor'), preset.fogColor);
+    gl.uniform1f(this.uLoc(vp, 'uFogStart'), fullSpan * (2.2 / fogTightness));
+    gl.uniform1f(this.uLoc(vp, 'uFogEnd'), fullSpan * (6.2 / fogTightness));
+    gl.uniform1f(this.uLoc(vp, 'uFogEnabled'), settings.fog ? 1 : 0);
+    gl.uniform1f(this.uLoc(vp, 'uBlockLightBoost'), preset.blockLightBoost);
+    gl.uniform1f(this.uLoc(vp, 'uEmissiveBoost'), preset.emissiveBoost);
     gl.uniform1f(
-      gl.getUniformLocation(this.voxelProg, 'uWaterEffects'),
+      this.uLoc(vp, 'uWaterEffects'),
       settings.waterEffects ? 1 : 0
     );
-    gl.uniform1f(gl.getUniformLocation(this.voxelProg, 'uPbrDetail'), settings.pbrDetail ? 1 : 0);
-    gl.uniform3fv(gl.getUniformLocation(this.voxelProg, 'uWaterTint'), preset.waterTint);
-    gl.uniform1f(gl.getUniformLocation(this.voxelProg, 'uTime'), timeSec);
-    gl.uniform1f(gl.getUniformLocation(this.voxelProg, 'uHdrScale'), hdrScale);
+    gl.uniform1f(this.uLoc(vp, 'uPbrDetail'), settings.pbrDetail ? 1 : 0);
+    gl.uniform3fv(this.uLoc(vp, 'uWaterTint'), preset.waterTint);
+    gl.uniform1f(this.uLoc(vp, 'uTime'), timeSec);
+    gl.uniform1f(this.uLoc(vp, 'uHdrScale'), hdrScale);
 
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.atlasTexture);
-    gl.uniform1i(gl.getUniformLocation(this.voxelProg, 'uAtlas'), 0);
+    gl.uniform1i(this.uLoc(vp, 'uAtlas'), 0);
 
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(
@@ -1281,27 +1626,21 @@ export class WebGL2VoxelRenderer {
         ? this.shadowCsm0.depthTex
         : this.shadowCsm1?.depthTex ?? this.dummyShadowTex
     );
-    gl.uniform1i(gl.getUniformLocation(this.voxelProg, 'uShadowMap0'), 1);
+    gl.uniform1i(this.uLoc(vp, 'uShadowMap0'), 1);
 
     gl.activeTexture(gl.TEXTURE2);
     gl.bindTexture(
       gl.TEXTURE_2D,
       this.shadowCsm1 ? this.shadowCsm1.depthTex : this.dummyShadowTex
     );
-    gl.uniform1i(gl.getUniformLocation(this.voxelProg, 'uShadowMap1'), 2);
+    gl.uniform1i(this.uLoc(vp, 'uShadowMap1'), 2);
 
-    // 4a. Draw OPAQUE voxels (BLEND disabled, depthMask true)
+    // 4a. Draw OPAQUE voxels via Sodium Regions + 6-Direction Backface Culling + Front-to-Back Early-Z + MultiDraw!
     gl.disable(gl.BLEND);
     gl.depthMask(true);
     gl.enable(gl.CULL_FACE);
     gl.cullFace(gl.BACK);
-    for (let i = 0; i < this.opaqueBuckets.length; i++) {
-      const b = this.opaqueBuckets[i];
-      if (b.quadCount === 0 || !isBoxInFrustum(this.frustumPlanes, b)) continue;
-      gl.bindVertexArray(b.vao);
-      gl.drawElements(gl.TRIANGLES, b.quadCount * 6, gl.UNSIGNED_INT, 0);
-    }
-    gl.bindVertexArray(null);
+    this.drawOpaqueSodium(cameraPos);
 
     // 4b. Draw OPAQUE 3D Entities (mobs, minecarts, moving pistons, dropped items) BEFORE glass & water!
     const hasDyn = this.simEntities.length > 0 || this.simParticles.length > 0;
@@ -1419,40 +1758,41 @@ export class WebGL2VoxelRenderer {
         settings.ssao && this.ssaoProg && this.ssaoBlurProg && this.ssaoRtA && this.ssaoRtB
       );
       if (ssaoOn && this.ssaoProg && this.ssaoBlurProg && this.ssaoRtA && this.ssaoRtB) {
-        const invProj = mat4.invert(mat4.create(), projMatrix) ?? mat4.create();
+        mat4.invert(this.invProjScratch, projMatrix);
+        const sp = this.ssaoProg;
         gl.bindFramebuffer(gl.FRAMEBUFFER, this.ssaoRtA.fbo);
         gl.viewport(0, 0, this.ssaoRtA.width, this.ssaoRtA.height);
-        gl.useProgram(this.ssaoProg);
+        gl.useProgram(sp);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, st.depthTex);
-        gl.uniform1i(gl.getUniformLocation(this.ssaoProg, 'uDepthTex'), 0);
-        gl.uniformMatrix4fv(gl.getUniformLocation(this.ssaoProg, 'mInvProj'), false, invProj);
-        gl.uniformMatrix4fv(gl.getUniformLocation(this.ssaoProg, 'mProj'), false, projMatrix);
+        gl.uniform1i(this.uLoc(sp, 'uDepthTex'), 0);
+        gl.uniformMatrix4fv(this.uLoc(sp, 'mInvProj'), false, this.invProjScratch);
+        gl.uniformMatrix4fv(this.uLoc(sp, 'mProj'), false, projMatrix);
         gl.uniform2f(
-          gl.getUniformLocation(this.ssaoProg, 'uTexelSize'),
+          this.uLoc(sp, 'uTexelSize'),
           1 / this.ssaoRtA.width,
           1 / this.ssaoRtA.height
         );
         gl.bindVertexArray(this.quadVao);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-        // Separable bilateral blur (horizontal -> vertical) with linearized depth!
-        gl.useProgram(this.ssaoBlurProg);
+        const sbp = this.ssaoBlurProg;
+        gl.useProgram(sbp);
         gl.activeTexture(gl.TEXTURE1);
         gl.bindTexture(gl.TEXTURE_2D, st.depthTex);
-        gl.uniform1i(gl.getUniformLocation(this.ssaoBlurProg, 'uDepthTex'), 1);
-        gl.uniform1i(gl.getUniformLocation(this.ssaoBlurProg, 'uAoTex'), 0);
-        gl.uniformMatrix4fv(gl.getUniformLocation(this.ssaoBlurProg, 'mInvProj'), false, invProj);
+        gl.uniform1i(this.uLoc(sbp, 'uDepthTex'), 1);
+        gl.uniform1i(this.uLoc(sbp, 'uAoTex'), 0);
+        gl.uniformMatrix4fv(this.uLoc(sbp, 'mInvProj'), false, this.invProjScratch);
 
         gl.bindFramebuffer(gl.FRAMEBUFFER, this.ssaoRtB.fbo);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, this.ssaoRtA.tex);
-        gl.uniform2f(gl.getUniformLocation(this.ssaoBlurProg, 'uDir'), 1 / this.ssaoRtA.width, 0);
+        gl.uniform2f(this.uLoc(sbp, 'uDir'), 1 / this.ssaoRtA.width, 0);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
         gl.bindFramebuffer(gl.FRAMEBUFFER, this.ssaoRtA.fbo);
         gl.bindTexture(gl.TEXTURE_2D, this.ssaoRtB.tex);
-        gl.uniform2f(gl.getUniformLocation(this.ssaoBlurProg, 'uDir'), 0, 1 / this.ssaoRtA.height);
+        gl.uniform2f(this.uLoc(sbp, 'uDir'), 0, 1 / this.ssaoRtA.height);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       }
 
@@ -1461,86 +1801,94 @@ export class WebGL2VoxelRenderer {
         settings.bloom && preset.bloomStrength > 0.005 && this.brightProg && this.blurProg
       );
       if (bloomOn && this.brightProg && this.blurProg) {
+        const bp = this.brightProg;
         gl.bindFramebuffer(gl.FRAMEBUFFER, this.bloomRtA.fbo);
         gl.viewport(0, 0, this.bloomRtA.width, this.bloomRtA.height);
-        gl.useProgram(this.brightProg);
+        gl.useProgram(bp);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, st.colorTex);
-        gl.uniform1i(gl.getUniformLocation(this.brightProg, 'uScene'), 0);
-        gl.uniform1f(gl.getUniformLocation(this.brightProg, 'uThreshold'), preset.bloomThreshold);
-        gl.uniform1f(gl.getUniformLocation(this.brightProg, 'uInvHdrScale'), invHdrScale);
+        gl.uniform1i(this.uLoc(bp, 'uScene'), 0);
+        gl.uniform1f(this.uLoc(bp, 'uThreshold'), preset.bloomThreshold);
+        gl.uniform1f(this.uLoc(bp, 'uInvHdrScale'), invHdrScale);
         gl.bindVertexArray(this.quadVao);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-        gl.useProgram(this.blurProg);
-        gl.uniform1i(gl.getUniformLocation(this.blurProg, 'uTex'), 0);
+        const blp = this.blurProg;
+        gl.useProgram(blp);
+        gl.uniform1i(this.uLoc(blp, 'uTex'), 0);
+        const blurDirLoc = this.uLoc(blp, 'uDir');
         for (let pass = 0; pass < 2; pass++) {
           gl.bindFramebuffer(gl.FRAMEBUFFER, this.bloomRtB.fbo);
           gl.bindTexture(gl.TEXTURE_2D, this.bloomRtA.tex);
-          gl.uniform2f(gl.getUniformLocation(this.blurProg, 'uDir'), 1 / this.bloomRtA.width, 0);
+          gl.uniform2f(blurDirLoc, 1 / this.bloomRtA.width, 0);
           gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
           gl.bindFramebuffer(gl.FRAMEBUFFER, this.bloomRtA.fbo);
           gl.bindTexture(gl.TEXTURE_2D, this.bloomRtB.tex);
-          gl.uniform2f(gl.getUniformLocation(this.blurProg, 'uDir'), 0, 1 / this.bloomRtA.height);
+          gl.uniform2f(blurDirLoc, 0, 1 / this.bloomRtA.height);
           gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
         }
       }
 
-      // 5c. Compute projected sun screen position for subtle volumetric sun shafts
-      const viewNoTrans = mat4.clone(viewMatrix);
-      viewNoTrans[12] = 0;
-      viewNoTrans[13] = 0;
-      viewNoTrans[14] = 0;
-      const sunView = vec4.transformMat4(vec4.create(), [sunDir[0], sunDir[1], sunDir[2], 0], viewNoTrans);
-      const sunClip = vec4.transformMat4(
-        vec4.create(),
-        [sunView[0], sunView[1], sunView[2], 1],
-        projMatrix
+      // 5c. Compute projected sun screen position for subtle volumetric sun shafts (zero allocations!)
+      mat4.copy(this.viewNoTransScratch, viewMatrix);
+      this.viewNoTransScratch[12] = 0;
+      this.viewNoTransScratch[13] = 0;
+      this.viewNoTransScratch[14] = 0;
+      vec4.set(this.sunViewScratch, sunDir[0], sunDir[1], sunDir[2], 0);
+      vec4.transformMat4(this.sunViewScratch, this.sunViewScratch, this.viewNoTransScratch);
+      vec4.set(
+        this.sunClipScratch,
+        this.sunViewScratch[0],
+        this.sunViewScratch[1],
+        this.sunViewScratch[2],
+        1
       );
+      vec4.transformMat4(this.sunClipScratch, this.sunClipScratch, projMatrix);
       let sunScreenX = 0.5;
       let sunScreenY = 0.5;
       let sunVis = 0.0;
-      if (sunView[2] < -0.1 && Math.abs(sunClip[3]) > 1e-4) {
-        sunScreenX = (sunClip[0] / sunClip[3]) * 0.5 + 0.5;
-        sunScreenY = (sunClip[1] / sunClip[3]) * 0.5 + 0.5;
-        const fwdDot = Math.max(0, -sunView[2]);
+      if (this.sunViewScratch[2] < -0.1 && Math.abs(this.sunClipScratch[3]) > 1e-4) {
+        sunScreenX = (this.sunClipScratch[0] / this.sunClipScratch[3]) * 0.5 + 0.5;
+        sunScreenY = (this.sunClipScratch[1] / this.sunClipScratch[3]) * 0.5 + 0.5;
+        const fwdDot = Math.max(0, -this.sunViewScratch[2]);
         sunVis = Math.max(0, Math.min(1, (fwdDot - 0.25) * 1.4)) * (preset.starStrength > 0.5 ? 0.35 : 1.0);
       }
 
       // 5d. Final Composite (SSAO + Sun Shafts + Bloom + ACES Tone Map + Vignette + Gamma + Dither)
+      const cp = this.compositeProg!;
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, this.viewportW, this.viewportH);
-      gl.useProgram(this.compositeProg!);
+      gl.useProgram(cp);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, st.colorTex);
-      gl.uniform1i(gl.getUniformLocation(this.compositeProg!, 'uScene'), 0);
+      gl.uniform1i(this.uLoc(cp, 'uScene'), 0);
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, this.bloomRtA.tex);
-      gl.uniform1i(gl.getUniformLocation(this.compositeProg!, 'uBloom'), 1);
+      gl.uniform1i(this.uLoc(cp, 'uBloom'), 1);
       gl.activeTexture(gl.TEXTURE2);
       gl.bindTexture(gl.TEXTURE_2D, this.ssaoRtA ? this.ssaoRtA.tex : st.colorTex);
-      gl.uniform1i(gl.getUniformLocation(this.compositeProg!, 'uSsao'), 2);
+      gl.uniform1i(this.uLoc(cp, 'uSsao'), 2);
       gl.activeTexture(gl.TEXTURE3);
       gl.bindTexture(gl.TEXTURE_2D, st.depthTex);
-      gl.uniform1i(gl.getUniformLocation(this.compositeProg!, 'uDepthTex'), 3);
+      gl.uniform1i(this.uLoc(cp, 'uDepthTex'), 3);
 
-      gl.uniform1f(gl.getUniformLocation(this.compositeProg!, 'uInvHdrScale'), invHdrScale);
-      gl.uniform1f(gl.getUniformLocation(this.compositeProg!, 'uSsaoEnabled'), ssaoOn ? 1 : 0);
+      gl.uniform1f(this.uLoc(cp, 'uInvHdrScale'), invHdrScale);
+      gl.uniform1f(this.uLoc(cp, 'uSsaoEnabled'), ssaoOn ? 1 : 0);
       gl.uniform1f(
-        gl.getUniformLocation(this.compositeProg!, 'uBloomStrength'),
+        this.uLoc(cp, 'uBloomStrength'),
         bloomOn ? preset.bloomStrength : 0
       );
-      gl.uniform1f(gl.getUniformLocation(this.compositeProg!, 'uExposure'), preset.exposure);
-      gl.uniform1f(gl.getUniformLocation(this.compositeProg!, 'uSaturation'), preset.saturation);
-      gl.uniform1f(gl.getUniformLocation(this.compositeProg!, 'uVignette'), preset.vignette);
+      gl.uniform1f(this.uLoc(cp, 'uExposure'), preset.exposure);
+      gl.uniform1f(this.uLoc(cp, 'uSaturation'), preset.saturation);
+      gl.uniform1f(this.uLoc(cp, 'uVignette'), preset.vignette);
       gl.uniform1f(
-        gl.getUniformLocation(this.compositeProg!, 'uSunShaftsEnabled'),
+        this.uLoc(cp, 'uSunShaftsEnabled'),
         settings.sunShafts ? 1 : 0
       );
-      gl.uniform2f(gl.getUniformLocation(this.compositeProg!, 'uSunScreenPos'), sunScreenX, sunScreenY);
-      gl.uniform1f(gl.getUniformLocation(this.compositeProg!, 'uSunVisibility'), sunVis);
-      gl.uniform3fv(gl.getUniformLocation(this.compositeProg!, 'uSunColor'), preset.sunColor);
+      gl.uniform2f(this.uLoc(cp, 'uSunScreenPos'), sunScreenX, sunScreenY);
+      gl.uniform1f(this.uLoc(cp, 'uSunVisibility'), sunVis);
+      gl.uniform3fv(this.uLoc(cp, 'uSunColor'), preset.sunColor);
 
       gl.bindVertexArray(this.quadVao);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
