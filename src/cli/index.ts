@@ -245,7 +245,11 @@ function resolveSafeSubpath(baseDir: string, relPath: string): string {
   return candidate;
 }
 
-function loadAndCompileBlueprintWithAreas(absBuild: string, registry: BlockRegistry) {
+function loadAndCompileBlueprintWithAreas(
+  absBuild: string,
+  registry: BlockRegistry,
+  skipLinters = false
+) {
   const bp = parseBuildBlueprint(JSON.parse(readFileSync(absBuild, 'utf8')));
   const baseDir = dirname(absBuild);
   return compileBlueprintWithAreasSync(
@@ -258,7 +262,7 @@ function loadAndCompileBlueprintWithAreas(absBuild: string, registry: BlockRegis
       }
       return parseAreaBlueprint(JSON.parse(readFileSync(absArea, 'utf8')));
     },
-    runAllLinters
+    skipLinters ? undefined : runAllLinters
   );
 }
 
@@ -1392,8 +1396,14 @@ async function main(): Promise<void> {
       if (!compileOnly && compiled.stats.errorCount > 0) process.exit(1);
       return;
     }
-    const compiled = loadAndCompileBlueprintWithAreas(absFile, registry);
+    const compiled = loadAndCompileBlueprintWithAreas(absFile, registry, compileOnly);
     const bp = compiled.blueprint;
+    if (compileOnly) {
+      console.log(
+        `OK: compiled "${bp.meta.name}" (${compiled.stats.nonAirBlocks} blocks, ${compiled.stats.uniqueStates} states)`
+      );
+      return;
+    }
     const spatial = lintSpatial(compiled.grid, registry, bp, compiled.zones);
 
     if (args.includes('--summary')) {

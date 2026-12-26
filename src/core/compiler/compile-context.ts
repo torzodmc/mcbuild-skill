@@ -47,6 +47,11 @@ export class CompileContext {
   private clearanceWarnCount = 0;
   private boundaryErrorCount = 0;
   private shellErrorCount = 0;
+  private readonly expandedMaskCache = new WeakMap<object, BlockMask>();
+  private readonly weightedSpecCache = new WeakMap<
+    object,
+    Array<{ item: string; weight: number }>
+  >();
 
   constructor(
     registry: BlockRegistry,
@@ -80,10 +85,14 @@ export class CompileContext {
 
   expandMask(mask?: BlockMask): BlockMask | undefined {
     if (!mask || typeof mask !== 'object') return mask;
-    return {
+    const cached = this.expandedMaskCache.get(mask);
+    if (cached) return cached;
+    const expanded: BlockMask = {
       only: mask.only ? mask.only.flatMap((s) => this.expandSpecBlockNames(s)) : undefined,
       except: mask.except ? mask.except.flatMap((s) => this.expandSpecBlockNames(s)) : undefined,
     };
+    this.expandedMaskCache.set(mask, expanded);
+    return expanded;
   }
 
   registerClearance(
@@ -126,10 +135,13 @@ export class CompileContext {
       }
       chosenStr = spec;
     } else {
+      let weighted = this.weightedSpecCache.get(spec);
+      if (!weighted) {
+        weighted = spec.map((entry) => ({ item: entry.block, weight: entry.weight }));
+        this.weightedSpecCache.set(spec, weighted);
+      }
       const rng = new SeededRng(hashCoords(seed, x, y, z));
-      chosenStr = rng.pickWeighted(
-        spec.map((entry) => ({ item: entry.block, weight: entry.weight }))
-      );
+      chosenStr = rng.pickWeighted(weighted);
       if (chosenStr.startsWith('$')) {
         return this.resolveBlockSpec(chosenStr, seed, x, y, z, depth + 1);
       }
@@ -278,33 +290,37 @@ export class CompileContext {
       return false;
     }
 
-    const mergedProps = { ...parsed.state.properties };
-    const locks = new Set(parsed.explicitKeys);
+    let finalState: CanonicalBlockState = parsed.state;
+    let locks: Set<string> = parsed.explicitKeys;
 
-    if (overrideProps) {
-      const allowed = this.registry.getAllowedProperties(parsed.state.name);
-      for (const [k, v] of Object.entries(overrideProps)) {
-        if (k in allowed && allowed[k].includes(v)) {
-          mergedProps[k] = v;
+    if (overrideProps || lockOverrides) {
+      const mergedProps = { ...parsed.state.properties };
+      locks = new Set(parsed.explicitKeys);
+
+      if (overrideProps) {
+        const allowed = this.registry.getAllowedProperties(parsed.state.name);
+        for (const [k, v] of Object.entries(overrideProps)) {
+          if (k in allowed && allowed[k].includes(v)) {
+            mergedProps[k] = v;
+          }
         }
       }
+      if (lockOverrides) {
+        for (const k of lockOverrides) locks.add(k);
+      }
+      finalState = {
+        name: parsed.state.name,
+        properties: sortProperties(mergedProps),
+      };
     }
-    if (lockOverrides) {
-      for (const k of lockOverrides) locks.add(k);
-    }
-
-    const finalState: CanonicalBlockState = {
-      name: parsed.state.name,
-      properties: sortProperties(mergedProps),
-    };
 
     const resolvedMask = this.expandMask(mask);
     const placed = grid.set(ix, iy, iz, finalState, resolvedMask);
     if (placed) {
       const idx = grid.index(ix, iy, iz);
       if (locks.size > 0) {
-        this.explicitLocks.set(idx, locks);
-      } else {
+        this.explicitLocks.set(idx, locks === parsed.explicitKeys ? new Set(locks) : locks);
+      } else if (this.explicitLocks.size > 0) {
         this.explicitLocks.delete(idx);
       }
     }

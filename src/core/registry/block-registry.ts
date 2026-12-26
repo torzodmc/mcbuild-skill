@@ -70,6 +70,7 @@ export function formatBlockState(state: CanonicalBlockState): string {
 export class BlockRegistry {
   private readonly rawBlocks: RawBlocksJson;
   private readonly allIds: string[];
+  private readonly parseCache = new Map<string, ParsedBlockResult>();
 
   constructor(rawBlocksJson: RawBlocksJson) {
     this.rawBlocks = rawBlocksJson;
@@ -148,6 +149,9 @@ export class BlockRegistry {
    * plus the set of property keys explicitly specified in the string.
    */
   parseBlockStateWithMeta(raw: string): ParsedBlockResult {
+    const cached = this.parseCache.get(raw);
+    if (cached) return cached;
+
     const trimmed = raw.trim();
     if (!trimmed) {
       throw new BlockValidationError('Block string cannot be empty', raw, ['minecraft:air']);
@@ -226,13 +230,15 @@ export class BlockRegistry {
       explicitKeys.add(propKey);
     }
 
-    return {
+    const result: ParsedBlockResult = {
       state: {
         name: `minecraft:${resolvedShort}`,
         properties: sortProperties(finalProps),
       },
       explicitKeys,
     };
+    this.parseCache.set(raw, result);
+    return result;
   }
 
   parseBlockState(raw: string): CanonicalBlockState {

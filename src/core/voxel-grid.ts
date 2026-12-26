@@ -75,6 +75,7 @@ export class VoxelGrid implements VoxelVolume {
   readonly data: Uint16Array;
   readonly palette: CanonicalBlockState[];
   private readonly paletteIndex: Map<string, number>;
+  private readonly stateObjCache = new WeakMap<CanonicalBlockState, number>();
   readonly tileEntities: Map<number, TileEntityData>;
   private nonAirMinY: number;
   private nonAirMaxY: number;
@@ -126,16 +127,23 @@ export class VoxelGrid implements VoxelVolume {
     if (isAirName(state.name) && state.name === 'minecraft:air') {
       return 0;
     }
+    const fastIdx = this.stateObjCache.get(state);
+    if (fastIdx !== undefined) return fastIdx;
     const normalized: CanonicalBlockState = {
       name: state.name,
       properties: sortProperties(state.properties),
     };
     const key = formatBlockState(normalized);
     const existing = this.paletteIndex.get(key);
-    if (existing !== undefined) return existing;
+    if (existing !== undefined) {
+      this.stateObjCache.set(state, existing);
+      return existing;
+    }
     const idx = this.palette.length;
     this.palette.push(normalized);
     this.paletteIndex.set(key, idx);
+    this.stateObjCache.set(state, idx);
+    this.stateObjCache.set(normalized, idx);
     return idx;
   }
 

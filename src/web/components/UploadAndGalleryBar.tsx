@@ -7,6 +7,7 @@ import {
   Footprints,
   Grid,
   Move3d,
+  Smartphone,
   Upload,
 } from 'lucide-react';
 import type { CameraMode, CameraPreset } from '../renderer/viewport-controller.ts';
@@ -74,6 +75,8 @@ interface UploadAndGalleryBarProps {
   onToggleCameraMode: (mode: CameraMode) => void;
   showGrid: boolean;
   onToggleGrid: () => void;
+  isMobileView: boolean;
+  onToggleMobileView: () => void;
   shaderSettings: ShaderSettings;
   onChangeShaderSettings: (next: ShaderSettings) => void;
   onCaptureScreenshot: () => void;
@@ -93,6 +96,8 @@ export function UploadAndGalleryBar({
   onToggleCameraMode,
   showGrid,
   onToggleGrid,
+  isMobileView,
+  onToggleMobileView,
   shaderSettings,
   onChangeShaderSettings,
   onCaptureScreenshot,
@@ -131,7 +136,7 @@ export function UploadAndGalleryBar({
               const found = SHOWCASE_SAMPLES.find((s) => s.id === e.target.value);
               if (found) onSelectSample(found);
             }}
-            className="max-w-[185px] xl:max-w-[240px] truncate rounded-md border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs font-medium text-slate-100 outline-none focus:border-emerald-500"
+            className="w-full max-w-[135px] xl:max-w-[180px] truncate rounded-md border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs font-medium text-slate-100 outline-none focus:border-emerald-500"
           >
             {SHOWCASE_SAMPLES.map((s) => (
               <option key={s.id} value={s.id}>
@@ -243,6 +248,20 @@ export function UploadAndGalleryBar({
           disabled={!hasGrid}
           engineLabel={engineLabel}
         />
+
+        <button
+          type="button"
+          onClick={onToggleMobileView}
+          className={`flex shrink-0 items-center gap-1 rounded-md border px-2 py-1.5 text-xs font-medium transition whitespace-nowrap ${
+            isMobileView
+              ? 'border-emerald-500/60 bg-emerald-500/20 text-emerald-300'
+              : 'border-slate-700 bg-slate-800/90 text-slate-200 hover:border-emerald-500/50 hover:text-white'
+          }`}
+          title="Switch to Mobile View with touch gestures and on-screen arrow controls"
+        >
+          <Smartphone className="h-3.5 w-3.5 text-emerald-400" />
+          <span className="hidden sm:inline">Mobile View</span>
+        </button>
 
         <button
           type="button"

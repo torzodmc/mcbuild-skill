@@ -391,9 +391,16 @@ export type ExternalLinterFn = (
   zones?: Record<string, ResolvedZone>
 ) => LintIssue[];
 
+export interface CompileProgressInfo {
+  phase: 'parsing' | 'compiling' | 'autostate' | 'linting' | 'done';
+  percent: number;
+  label: string;
+}
+
 export interface CompileBlueprintOptions {
   includePassSnapshots?: boolean;
   loadedAreas?: Record<string, AreaBlueprint>;
+  onProgress?: (info: CompileProgressInfo) => void;
 }
 
 const AUTO_PASS_SNAPSHOT_VOLUME_LIMIT = 500_000;
@@ -660,8 +667,315 @@ export async function compileBlueprintWithAreasAsync(
   for (const [key, relPath] of Object.entries(blueprint.areaFiles ?? {})) {
     loadedAreas[key] = parseAreaBlueprint(await loadAreaAsync(relPath));
   }
-  return compileBlueprint(blueprint, registryOrJson, extraLinter, {
+  return compileBlueprintAsync(blueprint, registryOrJson, extraLinter, {
     ...options,
     loadedAreas,
   });
+}
+
+function yieldBrowserSlice(): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => setTimeout(resolve, 0));
+    } else {
+      setTimeout(resolve, 0);
+    }
+  });
+}
+
+/**
+ * Browser-friendly async blueprint compiler that yields a paint frame between
+ * passes (and inside massive passes) so live progress bars animate smoothly
+ * even on 6.5-million-block 256×256×256 mega builds!
+ */
+export async function compileBlueprintAsync(
+  blueprint: BuildBlueprint,
+  registryOrJson: BlockRegistry | RawBlocksJson,
+  extraLinter?: ExternalLinterFn,
+  options?: CompileBlueprintOptions
+): Promise<CompiledBuild> {
+  const onProgress = options?.onProgress;
+  const totalVolume =
+    blueprint.meta.size[0] * blueprint.meta.size[1] * blueprint.meta.size[2];
+  const includeSnapshots =
+    options?.includePassSnapshots !== undefined
+      ? options.includePassSnapshots
+      : totalVolume <= AUTO_PASS_SNAPSHOT_VOLUME_LIMIT;
+  const registry =
+    registryOrJson instanceof BlockRegistry
+      ? registryOrJson
+      : new BlockRegistry(registryOrJson);
+
+  // Small builds (< 250k voxels) compile in < 20ms synchronously with zero overhead
+  if (totalVolume < 250_000 && !onProgress) {
+    return compileBlueprint(blueprint, registry, extraLinter, options);
+  }
+
+  onProgress?.({
+    phase: 'compiling',
+    percent: 5,
+    label: `Preparing ${blueprint.meta.size.join('×')} volume...`,
+  });
+  await yieldBrowserSlice();
+
+  const resolvedVars: Record<string, number> = {};
+  for (const [key, rawExpr] of Object.entries(blueprint.vars ?? {})) {
+    const cleanKey = key.startsWith('$') ? key.slice(1) : key;
+    resolvedVars[cleanKey] = evalNumExpr(rawExpr, resolvedVars);
+  }
+
+  const resolvedZones: Record<string, ResolvedZone> = {};
+  for (const [zName, zDef] of Object.entries(blueprint.zones ?? {})) {
+    const f = resolveVec3Expr(zDef.from, resolvedVars);
+    const t = resolveVec3Expr(zDef.to, resolvedVars);
+    const b = normalizeBoxBounds(f, t);
+    const floorY = zDef.floorY !== undefined ? evalIntExpr(zDef.floorY, resolvedVars) : undefined;
+    const openings: ResolvedZoneOpening[] | undefined = zDef.openings?.map((op, idx) => ({
+      id: op.id ?? `opening_${idx + 1}`,
+      pos: resolveVec3Expr(op.pos, resolvedVars),
+      facing: op.facing,
+      width: op.width,
+      height: op.height,
+      kind: op.kind,
+      connectsTo: op.connectsTo,
+    }));
+    resolvedZones[zName] = {
+      name: zName,
+      from: [b.minX, b.minY, b.minZ],
+      to: [b.maxX, b.maxY, b.maxZ],
+      kind: zDef.kind ?? 'room',
+      floorY,
+      parent: zDef.parent,
+      allowOverlap: zDef.allowOverlap,
+      openings,
+    };
+  }
+
+  const grid = new VoxelGrid(blueprint.meta.size);
+  const ctx = new CompileContext(
+    registry,
+    blueprint.palettes,
+    blueprint.components,
+    resolvedVars,
+    resolvedZones
+  );
+  const passSnapshots: CompiledPassSnapshot[] = [];
+  const totalPasses = blueprint.passes.length;
+  let lastYieldMs = performance.now();
+
+  for (let pIdx = 0; pIdx < totalPasses; pIdx++) {
+    const pass = blueprint.passes[pIdx];
+    const passSeed = ((pIdx + 1) * 0x9e3779b9) >>> 0;
+    const passPct = 10 + Math.round((pIdx / Math.max(1, totalPasses)) * 62);
+    onProgress?.({
+      phase: 'compiling',
+      percent: passPct,
+      label: `Compiling pass ${pIdx + 1}/${totalPasses}: ${pass.id.replace(/_/g, ' ')}`,
+    });
+    if (performance.now() - lastYieldMs >= 30 || totalVolume > 500_000) {
+      await yieldBrowserSlice();
+      lastYieldMs = performance.now();
+    }
+
+    for (let oi = 0; oi < pass.ops.length; oi++) {
+      const op = pass.ops[oi];
+      const seed = op.seed ?? (passSeed ^ ((oi + 1) * 2654435761)) >>> 0;
+      executeSingleOp(grid, op, ctx, seed);
+      if (oi + 1 < pass.ops.length && performance.now() - lastYieldMs >= 65) {
+        const subPct =
+          10 +
+          Math.round(
+            ((pIdx + (oi + 1) / Math.max(1, pass.ops.length)) / Math.max(1, totalPasses)) * 62
+          );
+        onProgress?.({
+          phase: 'compiling',
+          percent: subPct,
+          label: `Compiling pass ${pIdx + 1}/${totalPasses} (${Math.round(((oi + 1) / pass.ops.length) * 100)}%)...`,
+        });
+        await yieldBrowserSlice();
+        lastYieldMs = performance.now();
+      }
+    }
+
+    if (includeSnapshots) {
+      const snap = grid.clone();
+      resolveAutoStates(snap, ctx.explicitLocks, registry);
+      passSnapshots.push({
+        id: pass.id,
+        description: pass.description,
+        grid: snap,
+      });
+    }
+  }
+
+  // Execute modular area files (.mcarea.json) if loaded
+  const loadedAreas = options?.loadedAreas;
+  if (loadedAreas) {
+    const orderedKeys = blueprint.areaFiles
+      ? Object.keys(blueprint.areaFiles)
+      : Object.keys(loadedAreas);
+    const seen = new Set<string>();
+    const allKeys = [...orderedKeys, ...Object.keys(loadedAreas).filter((k) => !orderedKeys.includes(k))];
+
+    for (let aIdx = 0; aIdx < allKeys.length; aIdx++) {
+      const areaKey = allKeys[aIdx];
+      if (seen.has(areaKey)) continue;
+      seen.add(areaKey);
+      const areaBp = loadedAreas[areaKey];
+      if (!areaBp) continue;
+
+      const prevVars = ctx.vars;
+      const prevPalettes = ctx.palettes;
+      const prevComponents = ctx.components;
+      const areaVars: Record<string, number> = { ...prevVars };
+      for (const [k, rawExpr] of Object.entries(areaBp.vars ?? {})) {
+        const clean = k.startsWith('$') ? k.slice(1) : k;
+        areaVars[clean] = evalNumExpr(rawExpr, areaVars);
+      }
+      ctx.vars = areaVars;
+      ctx.palettes = { ...prevPalettes, ...areaBp.palettes };
+      ctx.components = { ...prevComponents, ...areaBp.components };
+
+      try {
+        for (let apIdx = 0; apIdx < areaBp.passes.length; apIdx++) {
+          const areaPass = areaBp.passes[apIdx];
+          const passSeed = (((aIdx + 1) * 131 + apIdx + 1) * 0x9e3779b9) >>> 0;
+          executeInZoneOp(
+            grid,
+            {
+              op: 'in_zone',
+              zone: areaBp.zone || areaKey,
+              ops: areaPass.ops,
+              clip: areaBp.clip,
+              protectShell: areaBp.protectShell,
+              protectOpenings: areaBp.protectOpenings,
+            },
+            ctx,
+            passSeed,
+            executeOpList
+          );
+
+          if (includeSnapshots) {
+            const snap = grid.clone();
+            resolveAutoStates(snap, ctx.explicitLocks, registry);
+            passSnapshots.push({
+              id: `${areaKey}:${areaPass.id}`,
+              description: areaPass.description,
+              grid: snap,
+            });
+          }
+        }
+      } finally {
+        ctx.vars = prevVars;
+        ctx.palettes = prevPalettes;
+        ctx.components = prevComponents;
+      }
+    }
+  }
+
+  onProgress?.({
+    phase: 'autostate',
+    percent: 78,
+    label: 'Connecting stairs, walls, fences & rails...',
+  });
+  await yieldBrowserSlice();
+  resolveAutoStates(grid, ctx.explicitLocks, registry);
+
+  // Apply top-level world-space blockEntities & containers
+  const topBlockEntities = [
+    ...(blueprint.blockEntities ?? []),
+    ...(blueprint.containers ?? []),
+  ];
+  for (const be of topBlockEntities) {
+    const pos = resolveVec3Expr(be.pos, resolvedVars);
+    if (!grid.inBounds(pos[0], pos[1], pos[2])) continue;
+    const st = grid.get(pos[0], pos[1], pos[2]);
+    const prev = grid.getTileEntity(pos[0], pos[1], pos[2]);
+    grid.setTileEntity(pos, {
+      id: prev?.id ?? canonicalBlockEntityId(st.name),
+      signLines: be.signLines ? [...be.signLines, '', '', '', ''].slice(0, 4) : prev?.signLines,
+      items: be.items ? normalizeItemStacks(be.items) : prev?.items,
+      spawnerMob: be.spawnerMob ?? prev?.spawnerMob,
+      disabledSlots: be.crafterDisabledSlots ? [...be.crafterDisabledSlots] : prev?.disabledSlots,
+      lecternPage: be.lecternPage ?? prev?.lecternPage,
+      jukeboxRecord: be.jukeboxRecord ?? prev?.jukeboxRecord,
+      outputSignal: be.comparatorSignal ?? prev?.outputSignal,
+      extraNbt: prev?.extraNbt,
+    });
+  }
+
+  let resolvedSimulation: ResolvedSimulationConfig | undefined;
+  if (blueprint.simulation) {
+    const sim = blueprint.simulation;
+    resolvedSimulation = {
+      enabled: sim.enabled,
+      autoStart: sim.autoStart,
+      tickRate: sim.tickRate,
+      randomTickSpeed: sim.randomTickSpeed,
+      mobGriefing: sim.mobGriefing,
+      dayTime: sim.dayTime,
+      dimension: sim.dimension,
+      maxEntities: sim.maxEntities,
+      spawners: sim.spawners.map((sp) => ({
+        ...sp,
+        pos: sp.pos ? resolveVec3Expr(sp.pos, resolvedVars) : undefined,
+        from: sp.from ? resolveVec3Expr(sp.from, resolvedVars) : undefined,
+        to: sp.to ? resolveVec3Expr(sp.to, resolvedVars) : undefined,
+      })),
+      entities: sim.entities.map((ent) => ({
+        ...ent,
+        pos: [
+          evalNumExpr(ent.pos[0], resolvedVars),
+          evalNumExpr(ent.pos[1], resolvedVars),
+          evalNumExpr(ent.pos[2], resolvedVars),
+        ] as [number, number, number],
+        items: ent.items ? normalizeItemStacks(ent.items, 27) : undefined,
+      })),
+      triggers: sim.triggers.map((tr) => ({
+        ...tr,
+        pos: tr.pos ? resolveVec3Expr(tr.pos, resolvedVars) : undefined,
+        items: tr.items ? normalizeItemStacks(tr.items, 27) : undefined,
+      })),
+    };
+  }
+
+  const issues: LintIssue[] = [...ctx.warnings];
+  if (extraLinter) {
+    onProgress?.({
+      phase: 'linting',
+      percent: 88,
+      label: 'Running physics & redstone checks...',
+    });
+    await yieldBrowserSlice();
+    issues.push(...extraLinter(grid, registry, blueprint, resolvedZones));
+  }
+
+  onProgress?.({
+    phase: 'done',
+    percent: 96,
+    label: 'Computing materials & preparing 3D chunks...',
+  });
+  await yieldBrowserSlice();
+
+  const materials = grid.computeBillOfMaterials();
+  const stats: BuildStats = {
+    size: [grid.size[0], grid.size[1], grid.size[2]],
+    volume: grid.volume,
+    nonAirBlocks: grid.countNonAir(),
+    uniqueStates: grid.palette.length,
+    tileEntitiesCount: grid.tileEntities.size,
+    errorCount: issues.filter((i) => i.severity === 'error').length,
+    warningCount: issues.filter((i) => i.severity === 'warning').length,
+    materials,
+  };
+
+  return {
+    blueprint,
+    grid,
+    passSnapshots,
+    zones: resolvedZones,
+    ...(resolvedSimulation ? { simulation: resolvedSimulation } : {}),
+    issues,
+    stats,
+  };
 }

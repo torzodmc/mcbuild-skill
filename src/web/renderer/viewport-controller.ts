@@ -182,6 +182,9 @@ export class ViewportController {
   private draggingButton: number | null = null;
   private lastPointer: { x: number; y: number } = { x: 0, y: 0 };
   private dragMoved = false;
+  private activePointers = new Map<number, { x: number; y: number; pointerType: string }>();
+  private pinchPrevDist = 0;
+  private pinchPrevMid: { x: number; y: number } | null = null;
   private rafId: number | null = null;
   private lastFrameMs = performance.now();
   private lastIdleDrawMs = 0;
@@ -204,6 +207,7 @@ export class ViewportController {
     }
   ) {
     this.canvas = canvas;
+    this.canvas.style.touchAction = 'none';
     this.onHoverCallback = callbacks?.onHover;
     this.onSelectCallback = callbacks?.onSelect;
     this.onPointerLockCallback = callbacks?.onPointerLockChange;
@@ -947,8 +951,52 @@ export class ViewportController {
     return blockHit;
   }
 
+  /** Virtual directional/action control input for Mobile View arrow buttons. */
+  setVirtualKey(code: string, pressed: boolean): void {
+    if (pressed) {
+      this.keysDown.add(code);
+      this.dirtyRender = true;
+    } else {
+      this.keysDown.delete(code);
+    }
+  }
+
+  releaseAllVirtualKeys(): void {
+    this.keysDown.clear();
+  }
+
+  zoomOrbit(factor: number): void {
+    const maxDim = this.grid ? Math.max(...this.grid.size, 32) : 64;
+    this.distance = Math.max(2, Math.min(Math.max(260, maxDim * 2.8), this.distance * factor));
+    this.dirtyRender = true;
+  }
+
+  setFlySpeedMultiplier(multiplier: number): void {
+    const maxDim = this.grid ? Math.max(...this.grid.size, 32) : 64;
+    const base = Math.max(12, Math.min(28, maxDim * 0.25));
+    this.flySpeed = Math.max(4, Math.min(80, base * multiplier));
+  }
+
   private onPointerDown = (e: PointerEvent) => {
-    if (this.cameraMode !== 'orbit') {
+    const isTouch = e.pointerType === 'touch';
+    this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY, pointerType: e.pointerType });
+
+    if (this.activePointers.size >= 2) {
+      // Multi-touch pinch-zoom & 2-finger pan
+      const pts = Array.from(this.activePointers.values());
+      this.pinchPrevDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      this.pinchPrevMid = { x: (pts[0].x + pts[1].x) * 0.5, y: (pts[0].y + pts[1].y) * 0.5 };
+      this.dragMoved = true;
+      this.draggingButton = null;
+      try {
+        this.canvas.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore capture failure
+      }
+      return;
+    }
+
+    if (this.cameraMode !== 'orbit' && !isTouch) {
       if (e.button === 0 && !this.pointerLocked) {
         this.requestPointerLock();
       }
@@ -962,13 +1010,53 @@ export class ViewportController {
         return;
       }
     }
-    this.draggingButton = e.button;
+    this.draggingButton = isTouch ? 0 : e.button;
     this.lastPointer = { x: e.clientX, y: e.clientY };
     this.dragMoved = false;
-    this.canvas.setPointerCapture(e.pointerId);
+    try {
+      this.canvas.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore
+    }
   };
 
   private onPointerMove = (e: PointerEvent) => {
+    const tracked = this.activePointers.get(e.pointerId);
+    if (tracked) {
+      tracked.x = e.clientX;
+      tracked.y = e.clientY;
+    }
+
+    // Two-finger pinch-zoom & pan on touchscreens
+    if (this.activePointers.size >= 2) {
+      const pts = Array.from(this.activePointers.values());
+      const curDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      const curMid = { x: (pts[0].x + pts[1].x) * 0.5, y: (pts[0].y + pts[1].y) * 0.5 };
+      if (this.pinchPrevDist > 10 && curDist > 10 && this.cameraMode === 'orbit') {
+        const zoomFactor = this.pinchPrevDist / curDist;
+        const maxDim = this.grid ? Math.max(...this.grid.size, 32) : 64;
+        this.distance = Math.max(
+          2,
+          Math.min(Math.max(260, maxDim * 2.8), this.distance * zoomFactor)
+        );
+      }
+      if (this.pinchPrevMid && this.cameraMode === 'orbit') {
+        const mdx = curMid.x - this.pinchPrevMid.x;
+        const mdy = curMid.y - this.pinchPrevMid.y;
+        const scale = Math.max(0.015, this.distance * 0.0022);
+        const right = vec3.fromValues(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+        const view = this.getViewMatrix();
+        const up = vec3.fromValues(view[1], view[5], view[9]);
+        vec3.scaleAndAdd(this.target, this.target, right, -mdx * scale);
+        vec3.scaleAndAdd(this.target, this.target, up, mdy * scale);
+      }
+      this.pinchPrevDist = curDist;
+      this.pinchPrevMid = curMid;
+      this.dragMoved = true;
+      this.dirtyRender = true;
+      return;
+    }
+
     // Seamless Minecraft-style free mouse-look in Walk / Fly when pointer-locked (zero click-and-drag!)
     if (this.pointerLocked && this.cameraMode !== 'orbit') {
       const mdx = Math.max(-120, Math.min(120, e.movementX || 0));
@@ -986,12 +1074,14 @@ export class ViewportController {
     this.lastPointer = { x: e.clientX, y: e.clientY };
 
     if (this.draggingButton !== null) {
-      if (Math.abs(dx) + Math.abs(dy) > 2) this.dragMoved = true;
+      const threshold = e.pointerType === 'touch' ? 6 : 2;
+      if (Math.abs(dx) + Math.abs(dy) > threshold) this.dragMoved = true;
 
       if (this.cameraMode === 'orbit') {
         if (this.draggingButton === 0 && !e.shiftKey) {
-          this.yaw -= dx * 0.008;
-          this.pitch = Math.max(-1.48, Math.min(1.48, this.pitch + dy * 0.008));
+          const sens = e.pointerType === 'touch' ? 0.0095 : 0.008;
+          this.yaw -= dx * sens;
+          this.pitch = Math.max(-1.48, Math.min(1.48, this.pitch + dy * sens));
         } else {
           // Pan along camera right/up vectors
           const scale = Math.max(0.015, this.distance * 0.0018);
@@ -1002,14 +1092,17 @@ export class ViewportController {
           vec3.scaleAndAdd(this.target, this.target, up, dy * scale);
         }
       } else {
-        this.flyYaw -= dx * 0.005;
-        this.flyPitch = Math.max(-1.48, Math.min(1.48, this.flyPitch - dy * 0.005));
+        const sens = e.pointerType === 'touch' ? 0.0065 : 0.005;
+        this.flyYaw -= dx * sens;
+        this.flyPitch = Math.max(-1.48, Math.min(1.48, this.flyPitch - dy * sens));
       }
       this.dirtyRender = true;
       return;
     }
 
-    // Hover raycast
+    if (e.pointerType === 'touch') return;
+
+    // Hover raycast (mouse only)
     const hit = this.raycastBlock(e.clientX, e.clientY);
     const nextHover = hit ? hit.pos : null;
     const changed =
@@ -1036,15 +1129,30 @@ export class ViewportController {
   };
 
   private onPointerUp = (e: PointerEvent) => {
-    if (this.draggingButton === 0 && !this.dragMoved) {
-      const hit = this.raycastBlock(e.clientX, e.clientY);
-      this.highlightPos = hit ? hit.pos : null;
-      this.onSelectCallback?.(hit);
-      this.dirtyRender = true;
+    this.activePointers.delete(e.pointerId);
+    if (this.activePointers.size < 2) {
+      this.pinchPrevDist = 0;
+      this.pinchPrevMid = null;
     }
-    this.draggingButton = null;
-    if (this.canvas.hasPointerCapture(e.pointerId)) {
-      this.canvas.releasePointerCapture(e.pointerId);
+    if (this.activePointers.size === 1) {
+      const rem = Array.from(this.activePointers.values())[0];
+      this.lastPointer = { x: rem.x, y: rem.y };
+      this.draggingButton = 0;
+    } else {
+      if (this.draggingButton === 0 && !this.dragMoved) {
+        const hit = this.raycastBlock(e.clientX, e.clientY);
+        this.highlightPos = hit ? hit.pos : null;
+        this.onSelectCallback?.(hit);
+        this.dirtyRender = true;
+      }
+      this.draggingButton = null;
+    }
+    try {
+      if (this.canvas.hasPointerCapture(e.pointerId)) {
+        this.canvas.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore
     }
   };
 
@@ -1088,6 +1196,7 @@ export class ViewportController {
     this.canvas.addEventListener('pointerdown', this.onPointerDown);
     this.canvas.addEventListener('pointermove', this.onPointerMove);
     this.canvas.addEventListener('pointerup', this.onPointerUp);
+    this.canvas.addEventListener('pointercancel', this.onPointerUp);
     this.canvas.addEventListener('wheel', this.onWheel, { passive: false });
     this.canvas.addEventListener('contextmenu', this.onContextMenu);
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
@@ -1100,7 +1209,36 @@ export class ViewportController {
       const dt = Math.min(0.1, (now - this.lastFrameMs) / 1000);
       this.lastFrameMs = now;
 
-      if (this.cameraMode === 'fly' && this.keysDown.size > 0) {
+      if (this.cameraMode === 'orbit' && this.keysDown.size > 0) {
+        const rotSpeed = 1.65 * dt;
+        const zoomSpeed = 1.2 * dt;
+        let moved = false;
+        if (this.keysDown.has('KeyA') || this.keysDown.has('ArrowLeft')) {
+          this.yaw += rotSpeed;
+          moved = true;
+        }
+        if (this.keysDown.has('KeyD') || this.keysDown.has('ArrowRight')) {
+          this.yaw -= rotSpeed;
+          moved = true;
+        }
+        if (this.keysDown.has('KeyW') || this.keysDown.has('ArrowUp')) {
+          this.pitch = Math.min(1.45, this.pitch + rotSpeed * 0.8);
+          moved = true;
+        }
+        if (this.keysDown.has('KeyS') || this.keysDown.has('ArrowDown')) {
+          this.pitch = Math.max(-1.45, this.pitch - rotSpeed * 0.8);
+          moved = true;
+        }
+        if (this.keysDown.has('Space')) {
+          this.zoomOrbit(1 - zoomSpeed * 0.6);
+          moved = true;
+        }
+        if (this.keysDown.has('ShiftLeft')) {
+          this.zoomOrbit(1 + zoomSpeed * 0.6);
+          moved = true;
+        }
+        if (moved) this.dirtyRender = true;
+      } else if (this.cameraMode === 'fly' && this.keysDown.size > 0) {
         const fwd = this.getFlyForward();
         const flatFwd = vec3.normalize(vec3.create(), [fwd[0], 0, fwd[2]]);
         const right = vec3.normalize(
@@ -1110,19 +1248,19 @@ export class ViewportController {
         const speed = this.flySpeed * dt;
         let moved = false;
 
-        if (this.keysDown.has('KeyW')) {
+        if (this.keysDown.has('KeyW') || this.keysDown.has('ArrowUp')) {
           vec3.scaleAndAdd(this.flyPos, this.flyPos, fwd, speed);
           moved = true;
         }
-        if (this.keysDown.has('KeyS')) {
+        if (this.keysDown.has('KeyS') || this.keysDown.has('ArrowDown')) {
           vec3.scaleAndAdd(this.flyPos, this.flyPos, fwd, -speed);
           moved = true;
         }
-        if (this.keysDown.has('KeyD')) {
+        if (this.keysDown.has('KeyD') || this.keysDown.has('ArrowRight')) {
           vec3.scaleAndAdd(this.flyPos, this.flyPos, right, speed);
           moved = true;
         }
-        if (this.keysDown.has('KeyA')) {
+        if (this.keysDown.has('KeyA') || this.keysDown.has('ArrowLeft')) {
           vec3.scaleAndAdd(this.flyPos, this.flyPos, right, -speed);
           moved = true;
         }
@@ -1145,19 +1283,19 @@ export class ViewportController {
 
         let moveX = 0;
         let moveZ = 0;
-        if (this.keysDown.has('KeyW')) {
+        if (this.keysDown.has('KeyW') || this.keysDown.has('ArrowUp')) {
           moveX += flatFwd[0];
           moveZ += flatFwd[2];
         }
-        if (this.keysDown.has('KeyS')) {
+        if (this.keysDown.has('KeyS') || this.keysDown.has('ArrowDown')) {
           moveX -= flatFwd[0];
           moveZ -= flatFwd[2];
         }
-        if (this.keysDown.has('KeyD')) {
+        if (this.keysDown.has('KeyD') || this.keysDown.has('ArrowRight')) {
           moveX += right[0];
           moveZ += right[2];
         }
-        if (this.keysDown.has('KeyA')) {
+        if (this.keysDown.has('KeyA') || this.keysDown.has('ArrowLeft')) {
           moveX -= right[0];
           moveZ -= right[2];
         }
@@ -1321,6 +1459,7 @@ export class ViewportController {
     this.canvas.removeEventListener('pointerdown', this.onPointerDown);
     this.canvas.removeEventListener('pointermove', this.onPointerMove);
     this.canvas.removeEventListener('pointerup', this.onPointerUp);
+    this.canvas.removeEventListener('pointercancel', this.onPointerUp);
     this.canvas.removeEventListener('wheel', this.onWheel);
     this.canvas.removeEventListener('contextmenu', this.onContextMenu);
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);

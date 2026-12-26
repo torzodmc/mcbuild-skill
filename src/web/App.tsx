@@ -3,7 +3,7 @@ import type { BuildStats, LintIssue, ResolvedZone, Vec3, VoxelVolume } from '../
 import type { BlockRegistry } from '../core/registry/block-registry.ts';
 import { parseBuildBlueprint, type BuildBlueprint } from '../core/schema.ts';
 import {
-  compileBlueprint,
+  compileBlueprintAsync,
   compileBlueprintWithAreasAsync,
   type CompiledBuild,
 } from '../core/compiler/compile.ts';
@@ -37,6 +37,7 @@ import { SimulationEngine, type SimBlockInspection, type SimEntityInspection, ty
 import { ViewportCanvas } from './components/ViewportCanvas.tsx';
 import { SimulationBar } from './components/SimulationBar.tsx';
 import { LiveInspectorPopup } from './components/LiveInspectorPopup.tsx';
+import { MobileControlsOverlay } from './components/MobileControlsOverlay.tsx';
 import {
   SHOWCASE_SAMPLES,
   UploadAndGalleryBar,
@@ -152,7 +153,14 @@ function yieldToPaintFrame(): Promise<void> {
 export function App() {
   const [bundle, setBundle] = useState<DeepslateResourcesBundle | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [compilingStatus, setCompilingStatus] = useState<string | null>(null);
+  const [compileProgress, setCompileProgress] = useState<{
+    percent: number;
+    label: string;
+  } | null>(null);
+  const [isMobileView, setIsMobileView] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+    return window.matchMedia('(max-width: 768px) and (pointer: coarse)').matches;
+  });
 
   const [selectedSampleId, setSelectedSampleId] = useState<string>(SHOWCASE_SAMPLES[0].id);
   const [jsonSource, setJsonSource] = useState<string>('');
@@ -315,15 +323,16 @@ export function App() {
     (mode: CameraMode) => {
       setCameraMode(mode);
       if (ctrl) {
+        ctrl.releaseAllVirtualKeys();
         ctrl.setCameraMode(mode);
-        if (mode === 'walk' || mode === 'fly') {
+        if (!isMobileView && (mode === 'walk' || mode === 'fly')) {
           ctrl.requestPointerLock();
         } else {
           ctrl.exitPointerLock();
         }
       }
     },
-    [ctrl]
+    [ctrl, isMobileView]
   );
 
   const handleCaptureScreenshot = useCallback(() => {
@@ -673,18 +682,23 @@ export function App() {
         setFocusEditorSeq((s) => s + 1);
         return;
       }
-      setCompilingStatus('Compiling blueprint...');
+      setCompileProgress({ percent: 8, label: 'Parsing blueprint JSON...' });
       await yieldToPaintFrame();
       try {
         const cleanedText = cleanUploadedJsonText(text);
         const parsedRaw = JSON.parse(cleanedText);
         if (parsedRaw && typeof parsedRaw === 'object' && 'modules' in parsedRaw && 'placements' in parsedRaw) {
+          setCompileProgress({ percent: 25, label: 'Compiling multi-module assembly...' });
+          await yieldToPaintFrame();
           await compileAssemblyJsonText(cleanedText, resBundle, preserveCamera, linkedFilesOverride);
           return;
         }
         const bp = parseBuildBlueprint(parsedRaw);
         const bpVolume = bp.meta.size[0] * bp.meta.size[1] * bp.meta.size[2];
         const linterFn = bpVolume <= BROWSER_AUTO_LINT_VOLUME_LIMIT ? runLinters : undefined;
+        const onProgress = (info: { percent: number; label: string }) => {
+          setCompileProgress({ percent: info.percent, label: info.label });
+        };
         if (bp.areaFiles && Object.keys(bp.areaFiles).length > 0) {
           const res = await compileBlueprintWithAreasAsync(
             bp,
@@ -702,18 +716,19 @@ export function App() {
               }
               return areaResp.json();
             },
-            linterFn
+            linterFn,
+            { onProgress }
           );
           applyCompiledBuild(res, preserveCamera);
           return;
         }
-        const res = compileBlueprint(bp, resBundle.registry, linterFn);
+        const res = await compileBlueprintAsync(bp, resBundle.registry, linterFn, { onProgress });
         applyCompiledBuild(res, preserveCamera);
       } catch (err) {
         setCompileError(err instanceof Error ? err.message : String(err));
         setFocusEditorSeq((s) => s + 1);
       } finally {
-        setCompilingStatus(null);
+        setCompileProgress(null);
       }
     },
     [applyCompiledBuild, bundle, compileAssemblyJsonText]
@@ -811,25 +826,25 @@ export function App() {
         if (embedded && !cancelled) {
           setSelectedSampleId('custom');
           if (embedded.kind === 'assembly') {
-            setCompilingStatus('Compiling large assembly...');
+            setCompileProgress({ percent: 25, label: 'Compiling large assembly...' });
             await yieldToPaintFrame();
             setJsonSource(embedded.content);
             try {
               await compileAssemblyJsonText(embedded.content, resBundle, false, embedded.linkedFiles);
             } finally {
-              setCompilingStatus(null);
+              setCompileProgress(null);
             }
           } else if (embedded.kind === 'json') {
             setJsonSource(embedded.content);
             await compileJsonText(embedded.content, resBundle, false, embedded.linkedFiles);
           } else {
-            setCompilingStatus('Importing schematic...');
+            setCompileProgress({ percent: 35, label: 'Importing schematic...' });
             await yieldToPaintFrame();
             try {
               const buf = decodeBase64ToBytes(embedded.content);
               loadBinarySchematicBuffer(buf, embedded.filename, embedded.kind, resBundle);
             } finally {
-              setCompilingStatus(null);
+              setCompileProgress(null);
             }
           }
           loadedAutoload = true;
@@ -976,7 +991,7 @@ export function App() {
 
   return (
     <div
-      className="flex h-screen w-screen flex-col overflow-hidden bg-slate-950 text-slate-100"
+      className="flex h-[100dvh] w-screen flex-col overflow-hidden bg-slate-950 text-slate-100"
       onDragOver={(e) => {
         e.preventDefault();
         setDraggingFile(true);
@@ -991,7 +1006,7 @@ export function App() {
         if (file) handleUploadFile(file);
       }}
     >
-      {!isFullscreen && (
+      {!isFullscreen && !isMobileView && (
         <UploadAndGalleryBar
           buildName={activeMeta.name}
           selectedSampleId={selectedSampleId}
@@ -1001,6 +1016,12 @@ export function App() {
           onToggleCameraMode={handleToggleCameraMode}
           showGrid={showGrid}
           onToggleGrid={() => setShowGrid((g) => !g)}
+          isMobileView={isMobileView}
+          onToggleMobileView={() => {
+            ctrl?.exitPointerLock();
+            ctrl?.releaseAllVirtualKeys();
+            setIsMobileView((v) => !v);
+          }}
           shaderSettings={shaderSettings}
           onChangeShaderSettings={updateShaderSettings}
           onCaptureScreenshot={handleCaptureScreenshot}
@@ -1047,11 +1068,31 @@ export function App() {
           ref={viewportHostRef}
           className="relative flex-1 min-h-[280px] lg:min-h-0 bg-[#0e141f]"
         >
-          {(!bundle || compilingStatus) && (
-            <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-950/90 text-xs text-slate-300">
-              {!bundle
-                ? 'Loading Minecraft 1.21.4 block models & texture atlas...'
-                : compilingStatus}
+          {(!bundle || compileProgress) && (
+            <div className="absolute inset-0 z-50 flex items-center justify-center bg-slate-950/92 px-6 backdrop-blur-xs">
+              <div className="w-full max-w-sm rounded-2xl border border-emerald-500/35 bg-slate-900/95 p-5 shadow-2xl">
+                <div className="flex items-center justify-between gap-2 text-xs font-semibold text-emerald-300">
+                  <span className="truncate">
+                    {!bundle
+                      ? 'Loading Minecraft 1.21.4 textures & models...'
+                      : compileProgress?.label}
+                  </span>
+                  <span className="shrink-0 font-mono text-emerald-200">
+                    {!bundle ? '10%' : `${compileProgress?.percent ?? 50}%`}
+                  </span>
+                </div>
+                <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-teal-300 transition-all duration-200"
+                    style={{ width: `${!bundle ? 12 : Math.max(8, compileProgress?.percent ?? 50)}%` }}
+                  />
+                </div>
+                <p className="mt-2.5 text-[11px] text-slate-400">
+                  {!bundle
+                    ? 'Unpacking block registry and texture atlas...'
+                    : 'Building voxel geometry in non-blocking slices — please wait...'}
+                </p>
+              </div>
             </div>
           )}
 
@@ -1064,6 +1105,7 @@ export function App() {
             shaderSettings={shaderSettings}
             cameraMode={cameraMode}
             isFullscreen={isFullscreen}
+            isMobileView={isMobileView}
             onToggleFullscreen={toggleFullscreen}
             onToggleCameraMode={handleToggleCameraMode}
             onChangeShaderSettings={updateShaderSettings}
@@ -1078,7 +1120,7 @@ export function App() {
             buildSeq={buildSeq}
           />
 
-          {simStats && (
+          {simStats && !isMobileView && (
             <SimulationBar
               playing={simPlaying}
               speed={simSpeed}
@@ -1094,6 +1136,60 @@ export function App() {
             />
           )}
 
+          {isMobileView && (
+            <MobileControlsOverlay
+              buildName={activeMeta.name}
+              selectedSampleId={selectedSampleId}
+              onSelectSample={(sample) => bundle && loadSample(sample, bundle)}
+              onUploadFile={handleUploadFile}
+              cameraMode={cameraMode}
+              onToggleCameraMode={handleToggleCameraMode}
+              onVirtualKey={(code, pressed) => ctrl?.setVirtualKey(code, pressed)}
+              onZoomOrbit={(factor) => ctrl?.zoomOrbit(factor)}
+              onSnapPreset={(preset) => setPresetRequest((prev) => ({ preset, seq: (prev?.seq ?? 0) + 1 }))}
+              onRespawnWalk={() => ctrl?.respawnWalk()}
+              onCycleFlySpeed={(mult) => ctrl?.setFlySpeedMultiplier(mult)}
+              shaderSettings={shaderSettings}
+              onChangeShaderSettings={updateShaderSettings}
+              onCaptureScreenshot={handleCaptureScreenshot}
+              onOpenExport={() => setExportOpen(true)}
+              onExitMobileView={() => {
+                ctrl?.releaseAllVirtualKeys();
+                setIsMobileView(false);
+              }}
+              stats={activeStats}
+              maxGridY={activeGrid ? Math.max(0, activeGrid.size[1] - 1) : 32}
+              yRange={yRange}
+              onChangeYRange={setYRange}
+              simStats={simStats}
+              simPlaying={simPlaying}
+              simSpeed={simSpeed}
+              onToggleSimPlay={() => setSimPlaying((p) => !p)}
+              onStepSimTick={handleStepTick}
+              onChangeSimSpeed={setSimSpeed}
+              onResetSim={handleResetSim}
+              rooms={roomZonesList}
+              activeRoomId={activeRoomId}
+              onSelectRoom={(zn) => {
+                if (!zn || !compiled) {
+                  setActiveRoomId(null);
+                  setSingleLayerMode(false);
+                  if (compiled) setYRange([0, Math.max(0, compiled.grid.size[1] - 1)]);
+                  ctrl?.snapCamera('iso');
+                  return;
+                }
+                setActiveRoomId(zn.name);
+                const fy = zn.floorY ?? zn.from[1];
+                setSingleLayerMode(false);
+                setYRange([
+                  Math.max(0, fy - 1),
+                  Math.min(compiled.grid.size[1] - 1, zn.to[1]),
+                ]);
+                ctrl?.focusBox(zn.from, zn.to, false);
+              }}
+            />
+          )}
+
           <LiveInspectorPopup
             blockInfo={inspectedBlock}
             entityInfo={inspectedEntity}
@@ -1106,7 +1202,7 @@ export function App() {
             }}
           />
 
-          {!isFullscreen && compiledAssembly && (
+          {!isFullscreen && !isMobileView && compiledAssembly && (
             <div className="absolute top-12 left-3 z-20 flex max-w-[75%] flex-wrap items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900/90 px-2.5 py-1.5 text-[11px] backdrop-blur-md">
               <span className="font-semibold text-emerald-300">
                 Wings ({compiledAssembly.placements.length}):
@@ -1159,7 +1255,7 @@ export function App() {
             </div>
           )}
 
-          {!isFullscreen && !compiledAssembly && compiled && roomZonesList.length > 0 && (
+          {!isFullscreen && !isMobileView && !compiledAssembly && compiled && roomZonesList.length > 0 && (
             <div className="absolute top-12 left-3 z-20 flex max-w-[75%] flex-wrap items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900/90 px-2.5 py-1.5 text-[11px] backdrop-blur-md">
               <span className="font-semibold text-sky-300">
                 Rooms ({roomZonesList.length}):
@@ -1222,7 +1318,7 @@ export function App() {
             </div>
           )}
 
-          {!isFullscreen && activeGrid && (
+          {!isFullscreen && !isMobileView && activeGrid && (
             <LayerAndPassControls
               maxGridY={Math.max(0, activeGrid.size[1] - 1)}
               yRange={yRange}
@@ -1236,7 +1332,7 @@ export function App() {
           )}
         </div>
 
-        {!isFullscreen && (
+        {!isFullscreen && !isMobileView && (
           <InspectorTabs
             buildName={activeMeta.name}
             buildDescription={activeMeta.description}

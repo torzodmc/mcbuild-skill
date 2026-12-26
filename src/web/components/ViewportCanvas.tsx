@@ -26,6 +26,7 @@ interface ViewportCanvasProps {
   shaderSettings: ShaderSettings;
   cameraMode: CameraMode;
   isFullscreen: boolean;
+  isMobileView?: boolean;
   onToggleFullscreen: () => void;
   onToggleCameraMode: (mode: CameraMode) => void;
   onChangeShaderSettings: (next: ShaderSettings) => void;
@@ -49,6 +50,7 @@ export function ViewportCanvas({
   shaderSettings,
   cameraMode,
   isFullscreen,
+  isMobileView = false,
   onToggleFullscreen,
   onToggleCameraMode,
   onChangeShaderSettings,
@@ -152,31 +154,34 @@ export function ViewportCanvas({
         </div>
       )}
 
-      {/* Cardinal Axis & Controls Legend */}
-      <div className="pointer-events-none absolute top-3 left-3 z-20 flex items-center gap-2.5 rounded-lg border border-slate-700/60 bg-slate-900/75 px-3 py-1.5 text-[11px] font-medium text-slate-300 backdrop-blur-md">
-        <span className="flex items-center gap-1">
-          <span className="inline-block h-2 w-2 rounded-full bg-red-500" />
-          +X East
-        </span>
-        <span className="flex items-center gap-1">
-          <span className="inline-block h-2 w-2 rounded-full bg-blue-500" />
-          +Z South
-        </span>
-        <span className="text-slate-500">|</span>
-        <span className="text-slate-300">
-          {cameraMode === 'orbit'
-            ? 'Drag: Orbit · Right-Drag: Pan · Scroll: Zoom · F: Fullscreen · L: Lighting'
-            : cameraMode === 'walk'
-              ? pointerLocked
-                ? 'Mouse: Look · WASD: Walk · Space: Jump · Shift: Sprint · ESC: Unlock Cursor · F: Fullscreen'
-                : 'Click viewport for Mouse-Look · WASD: Walk · Space: Jump · R: Respawn · F: Fullscreen'
-              : pointerLocked
-                ? 'Mouse: Look · WASD: Fly · Space/Shift: Up/Down · Scroll: Speed · ESC: Unlock Cursor'
-                : 'Click viewport for Mouse-Look · WASD: Fly · Space/Shift: Up/Down · F: Fullscreen'}
-        </span>
-      </div>
+      {/* Cardinal Axis & Controls Legend (Desktop only) */}
+      {!isMobileView && (
+        <div className="pointer-events-none absolute top-3 left-3 z-20 flex items-center gap-2.5 rounded-lg border border-slate-700/60 bg-slate-900/75 px-3 py-1.5 text-[11px] font-medium text-slate-300 backdrop-blur-md">
+          <span className="flex items-center gap-1">
+            <span className="inline-block h-2 w-2 rounded-full bg-red-500" />
+            +X East
+          </span>
+          <span className="flex items-center gap-1">
+            <span className="inline-block h-2 w-2 rounded-full bg-blue-500" />
+            +Z South
+          </span>
+          <span className="text-slate-500">|</span>
+          <span className="text-slate-300">
+            {cameraMode === 'orbit'
+              ? 'Drag: Orbit · Right-Drag: Pan · Scroll: Zoom · F: Fullscreen · L: Lighting'
+              : cameraMode === 'walk'
+                ? pointerLocked
+                  ? 'Mouse: Look · WASD: Walk · Space: Jump · Shift: Sprint · ESC: Unlock Cursor · F: Fullscreen'
+                  : 'Click viewport for Mouse-Look · WASD: Walk · Space: Jump · R: Respawn · F: Fullscreen'
+                : pointerLocked
+                  ? 'Mouse: Look · WASD: Fly · Space/Shift: Up/Down · Scroll: Speed · ESC: Unlock Cursor'
+                  : 'Click viewport for Mouse-Look · WASD: Fly · Space/Shift: Up/Down · F: Fullscreen'}
+          </span>
+        </div>
+      )}
 
-      {/* Floating Fullscreen Toggle + Quick Controls when in Fullscreen Minecraft Mode */}
+      {/* Floating Fullscreen Toggle + Quick Controls when in Fullscreen Minecraft Mode (Desktop only) */}
+      {!isMobileView && (
       <div className="absolute top-3 right-3 z-30 flex items-center gap-1.5">
         {isFullscreen && (
           <>
@@ -267,9 +272,10 @@ export function ViewportCanvas({
           )}
         </button>
       </div>
+      )}
 
-      {/* Gentle Walk / Fly free mouse-look prompt pill when unlocked */}
-      {cameraMode !== 'orbit' && !pointerLocked && (
+      {/* Gentle Walk / Fly free mouse-look prompt pill when unlocked (Desktop only) */}
+      {!isMobileView && cameraMode !== 'orbit' && !pointerLocked && (
         <div className="pointer-events-none absolute top-14 left-1/2 z-20 -translate-x-1/2 rounded-full border border-emerald-500/40 bg-slate-900/85 px-4 py-1.5 text-xs font-medium text-emerald-200 shadow-lg backdrop-blur-md">
           Click anywhere on the build to look around freely with your mouse (press <kbd className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] text-white">ESC</kbd> to release cursor)
         </div>
@@ -295,8 +301,8 @@ export function ViewportCanvas({
         </div>
       )}
 
-      {/* Hovered / Selected Voxel Status Pill */}
-      {activeBlock && !pointerLocked && (
+      {/* Hovered / Selected Voxel Status Pill (Desktop only) */}
+      {!isMobileView && activeBlock && !pointerLocked && (
         <div className="pointer-events-none absolute bottom-4 right-4 max-w-md rounded-lg border border-emerald-500/35 bg-slate-900/90 px-3.5 py-2 text-xs shadow-xl backdrop-blur-md">
           <div className="flex items-center gap-2 font-mono text-emerald-300">
             <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[11px]">

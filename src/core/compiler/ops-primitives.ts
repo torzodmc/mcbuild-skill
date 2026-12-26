@@ -141,14 +141,118 @@ export function executePlaneOp(
   }
 }
 
+function paintSphereBrushVisited(
+  grid: VoxelVolume,
+  cx: number,
+  cy: number,
+  cz: number,
+  radius: number,
+  block: SetOp['block'],
+  seed: number,
+  ctx: CompileContext,
+  mask: SetOp['mask'],
+  label: string,
+  visited: Uint8Array,
+  bMinX: number,
+  bMinY: number,
+  bMinZ: number,
+  bw: number,
+  bh: number,
+  bd: number
+): void {
+  if (radius <= 0.4) {
+    const lx = cx - bMinX;
+    const ly = cy - bMinY;
+    const lz = cz - bMinZ;
+    if (lx >= 0 && lx < bw && ly >= 0 && ly < bh && lz >= 0 && lz < bd) {
+      const vi = lx + lz * bw + ly * bw * bd;
+      if (visited[vi]) return;
+      visited[vi] = 1;
+    }
+    ctx.placeSpec(grid, cx, cy, cz, block, seed, mask, undefined, undefined, label);
+    return;
+  }
+  const rCeil = Math.ceil(radius);
+  const r2Lim = radius * radius + 0.25;
+  const x0 = Math.max(-rCeil, bMinX - cx);
+  const x1 = Math.min(rCeil, bMinX + bw - 1 - cx);
+  const y0 = Math.max(-rCeil, bMinY - cy);
+  const y1 = Math.min(rCeil, bMinY + bh - 1 - cy);
+  const z0 = Math.max(-rCeil, bMinZ - cz);
+  const z1 = Math.min(rCeil, bMinZ + bd - 1 - cz);
+  const layerStride = bw * bd;
+
+  for (let dy = y0; dy <= y1; dy++) {
+    const dy2 = dy * dy;
+    const wy = cy + dy;
+    const yOff = (wy - bMinY) * layerStride;
+    for (let dz = z0; dz <= z1; dz++) {
+      const dyz2 = dy2 + dz * dz;
+      if (dyz2 > r2Lim) continue;
+      const wz = cz + dz;
+      const yzOff = yOff + (wz - bMinZ) * bw;
+      for (let dx = x0; dx <= x1; dx++) {
+        if (dyz2 + dx * dx <= r2Lim) {
+          const wx = cx + dx;
+          const vi = yzOff + (wx - bMinX);
+          if (visited[vi]) continue;
+          visited[vi] = 1;
+          ctx.placeSpec(grid, wx, wy, wz, block, seed, mask, undefined, undefined, label);
+        }
+      }
+    }
+  }
+}
+
 export function executeLineOp(grid: VoxelVolume, op: LineOp, ctx: CompileContext, seed: number): void {
   const [x1, y1, z1] = op.from;
   const [x2, y2, z2] = op.to;
   const dx = x2 - x1;
   const dy = y2 - y1;
   const dz = z2 - z1;
-  const steps = Math.max(Math.abs(dx), Math.abs(dy), Math.abs(dz), 1) * 2;
+  const len = Math.hypot(dx, dy, dz);
   const radius = op.radius ?? 0;
+  const stepDist = radius >= 2 ? Math.max(0.5, Math.min(1.5, radius * 0.25)) : 0.5;
+  const steps = Math.max(Math.ceil(len / stepDist), 1);
+
+  if (radius >= 1.5) {
+    const rPad = Math.ceil(radius) + 1;
+    const bMinX = Math.max(0, Math.min(x1, x2) - rPad);
+    const bMaxX = Math.min(grid.size[0] - 1, Math.max(x1, x2) + rPad);
+    const bMinY = Math.max(0, Math.min(y1, y2) - rPad);
+    const bMaxY = Math.min(grid.size[1] - 1, Math.max(y1, y2) + rPad);
+    const bMinZ = Math.max(0, Math.min(z1, z2) - rPad);
+    const bMaxZ = Math.min(grid.size[2] - 1, Math.max(z1, z2) + rPad);
+    const bw = bMaxX - bMinX + 1;
+    const bh = bMaxY - bMinY + 1;
+    const bd = bMaxZ - bMinZ + 1;
+    if (bw > 0 && bh > 0 && bd > 0 && bw * bh * bd <= 8_000_000) {
+      const visited = new Uint8Array(bw * bh * bd);
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        paintSphereBrushVisited(
+          grid,
+          Math.round(x1 + dx * t),
+          Math.round(y1 + dy * t),
+          Math.round(z1 + dz * t),
+          radius,
+          op.block,
+          seed,
+          ctx,
+          op.mask,
+          'line',
+          visited,
+          bMinX,
+          bMinY,
+          bMinZ,
+          bw,
+          bh,
+          bd
+        );
+      }
+      return;
+    }
+  }
 
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
@@ -340,25 +444,79 @@ export function executeBezierTubeOp(
     const b = op.points[i + 1];
     approxLen += Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
   }
-  const steps = Math.max(Math.ceil(approxLen * 3), 16);
   const rStart = op.radiusStart ?? 1;
   const rEnd = op.radiusEnd ?? 0.5;
+  const minR = Math.min(rStart, rEnd);
+  const maxR = Math.max(rStart, rEnd);
+  // Adaptive step spacing: dense for thin tubes, smoothly spaced for colossal radius-20+ tubes (zero scalloping!)
+  const stepDist = minR >= 3 ? Math.max(0.5, Math.min(1.5, minR * 0.25)) : 0.4;
+  const steps = Math.max(Math.ceil(approxLen / stepDist), 16);
+
+  // Pre-evaluate curve samples and compute tight clamped bounding box for 1-write-per-voxel deduplication
+  const samples: Array<[number, number, number, number]> = new Array(steps + 1);
+  let minX = Infinity;
+  let minY = Infinity;
+  let minZ = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  let maxZ = -Infinity;
 
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
     const [px, py, pz] = evalBezierPoint(op.points, t);
+    const rx = Math.round(px);
+    const ry = Math.round(py);
+    const rz = Math.round(pz);
     const radius = rStart + (rEnd - rStart) * t;
-    paintSphereBrush(
-      grid,
-      Math.round(px),
-      Math.round(py),
-      Math.round(pz),
-      radius,
-      op.block,
-      seed,
-      ctx,
-      op.mask,
-      'bezier_tube'
-    );
+    samples[i] = [rx, ry, rz, radius];
+    if (rx < minX) minX = rx;
+    if (rx > maxX) maxX = rx;
+    if (ry < minY) minY = ry;
+    if (ry > maxY) maxY = ry;
+    if (rz < minZ) minZ = rz;
+    if (rz > maxZ) maxZ = rz;
+  }
+
+  const rPad = Math.ceil(maxR) + 1;
+  const bMinX = Math.max(0, minX - rPad);
+  const bMaxX = Math.min(grid.size[0] - 1, maxX + rPad);
+  const bMinY = Math.max(0, minY - rPad);
+  const bMaxY = Math.min(grid.size[1] - 1, maxY + rPad);
+  const bMinZ = Math.max(0, minZ - rPad);
+  const bMaxZ = Math.min(grid.size[2] - 1, maxZ + rPad);
+  const bw = bMaxX - bMinX + 1;
+  const bh = bMaxY - bMinY + 1;
+  const bd = bMaxZ - bMinZ + 1;
+
+  if (bw > 0 && bh > 0 && bd > 0 && bw * bh * bd <= 8_000_000) {
+    const visited = new Uint8Array(bw * bh * bd);
+    for (let i = 0; i <= steps; i++) {
+      const [rx, ry, rz, radius] = samples[i];
+      paintSphereBrushVisited(
+        grid,
+        rx,
+        ry,
+        rz,
+        radius,
+        op.block,
+        seed,
+        ctx,
+        op.mask,
+        'bezier_tube',
+        visited,
+        bMinX,
+        bMinY,
+        bMinZ,
+        bw,
+        bh,
+        bd
+      );
+    }
+    return;
+  }
+
+  for (let i = 0; i <= steps; i++) {
+    const [rx, ry, rz, radius] = samples[i];
+    paintSphereBrush(grid, rx, ry, rz, radius, op.block, seed, ctx, op.mask, 'bezier_tube');
   }
 }

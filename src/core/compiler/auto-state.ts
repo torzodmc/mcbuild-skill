@@ -685,6 +685,26 @@ export function resolveAutoStateAtCoord(
   resolveAutoStateAt(grid, grid, x, y, z, st, grid.index(x, y, z), new Map(), registry);
 }
 
+function isAutoStatePaletteCandidate(name: string): boolean {
+  if (isAirName(name)) return false;
+  if (
+    name === 'minecraft:redstone_wire' ||
+    name === 'minecraft:iron_bars' ||
+    name === 'minecraft:glass_pane' ||
+    name === 'minecraft:chest' ||
+    name === 'minecraft:trapped_chest' ||
+    isRailBlockName(name)
+  ) {
+    return true;
+  }
+  return (
+    name.endsWith('_fence') ||
+    name.endsWith('_pane') ||
+    name.endsWith('_wall') ||
+    name.endsWith('_stairs')
+  );
+}
+
 /**
  * Post-compilation pass that computes vanilla Minecraft neighbor-dependent states
  * (fences, iron bars, glass panes, walls, corner stairs, rails, double chests, redstone wire)
@@ -695,10 +715,35 @@ export function resolveAutoStates(
   explicitLocks: Map<number, Set<string>>,
   registry: BlockRegistry
 ): void {
+  const palLen = grid.palette.length;
+  const candMask = new Uint8Array(palLen);
+  let anyCandidate = false;
+  for (let i = 1; i < palLen; i++) {
+    if (isAutoStatePaletteCandidate(grid.palette[i].name)) {
+      candMask[i] = 1;
+      anyCandidate = true;
+    }
+  }
+  if (!anyCandidate) return;
+
   const snapshot = grid.clone();
-  snapshot.forEachNonAir((x, y, z, state, idx) => {
-    resolveAutoStateAt(grid, snapshot, x, y, z, state, idx, explicitLocks, registry);
-  });
+  const data = snapshot.data;
+  const palette = snapshot.palette;
+  const sx = snapshot.size[0];
+  const sy = snapshot.size[1];
+  const sz = snapshot.size[2];
+  let idx = 0;
+  for (let y = 0; y < sy; y++) {
+    for (let z = 0; z < sz; z++) {
+      for (let x = 0; x < sx; x++) {
+        const pIdx = data[idx];
+        if (pIdx !== 0 && candMask[pIdx] === 1) {
+          resolveAutoStateAt(grid, snapshot, x, y, z, palette[pIdx], idx, explicitLocks, registry);
+        }
+        idx++;
+      }
+    }
+  }
 }
 
 /**
