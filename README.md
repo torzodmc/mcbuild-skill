@@ -14,8 +14,8 @@ TIP : it may show errors on the first try but just copy paste it to the ai and i
 
 | Folder / File | What It Is For |
 | :--- | :--- |
-| **`prompts/single-build.md`** | **Web AI (Gemini / ChatGPT / Claude):** Copy-paste prompt for **1 building** (includes aesthetics & palettes). |
-| **`prompts/large-build.md`** | **Web AI (Gemini / ChatGPT / Claude):** Copy-paste prompt for **multi-file castles & towns** — instructs the AI to write a master `.mcassembly.json` + module JSONs and run `tools/stitch_to_html.py` from GitHub to output one **`view_<slug>.html`**. |
+| **`prompts/mcbuild/SKILL.md`** | **Web / VM AI (Gemini / ChatGPT / Claude):** All-in-one uploadable `SKILL.md` for **1 building** (auto-clones repo, full DSL, full 1.21.4 aesthetics & palettes). |
+| **`prompts/mcbuild-large/SKILL.md`** | **Web / VM AI (Gemini / ChatGPT / Claude):** All-in-one uploadable `SKILL.md` for **multi-file castles & towns** (auto-clones repo, 3-stage pipeline, full 1.21.4 aesthetics, stitches to one `view_<slug>.html`). |
 | **`tools/stitch_to_html.py`** | **Zero-dependency Python stitcher:** Bundles a master `.mcassembly.json` (or `.mcbuild.json`) + all referenced module/area JSONs into a single clickable offline **`view_<slug>.html`**. |
 | **`tools/standalone-template.html`** | Tracked self-contained 3D Studio HTML template (automatically downloaded & cached by `stitch_to_html.py`). |
 | **`tools/launch_studio.py`** | Optional local Python launcher for 3D Studio (zero `.bat` files). |
@@ -28,7 +28,7 @@ TIP : it may show errors on the first try but just copy paste it to the ai and i
 ## Quick Start
 
 ### Option A — Use With Gemini Web / ChatGPT / Claude (No Install)
-1. Upload or paste **`prompts/single-build.md`** (1 building) or **`prompts/large-build.md`** (multi-file castle/town).
+1. Upload or paste **`prompts/mcbuild/SKILL.md`** (1 building) or **`prompts/mcbuild-large/SKILL.md`** (multi-file castle/town).
 2. For multi-file builds, the AI generates a master `.mcassembly.json` + `modules/*.mcbuild.json`, downloads **`tools/stitch_to_html.py`**, and outputs one clickable **`view_<slug>.html`** *(or if a web sandbox blocks internet downloads, run it locally in 1 line)*:
    ```bash
    python tools/stitch_to_html.py path/to/master.mcassembly.json

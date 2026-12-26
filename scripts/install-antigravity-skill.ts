@@ -47,9 +47,9 @@ function main(): void {
   const requiredFiles = [
     join(root, 'skills', 'mcbuild', 'SKILL.md'),
     aestheticsSrc,
-    join(root, 'prompts', 'single-build.md'),
+    join(root, 'prompts', 'mcbuild', 'SKILL.md'),
     join(root, 'skills', 'mcbuild-large', 'SKILL.md'),
-    join(root, 'prompts', 'large-build.md'),
+    join(root, 'prompts', 'mcbuild-large', 'SKILL.md'),
     join(root, 'tools', 'launch_studio.py'),
     join(root, 'tools', 'stitch_to_html.py'),
     join(root, 'scripts', 'mcbuild.mjs'),
@@ -74,8 +74,8 @@ function main(): void {
     targetDir: join(skillsRoot, 'mcbuild'),
     skillDocSrc: join(root, 'skills', 'mcbuild', 'SKILL.md'),
     aestheticsSrc,
-    promptSrc: join(root, 'prompts', 'single-build.md'),
-    promptName: 'single-build.md',
+    promptSrc: join(root, 'prompts', 'mcbuild', 'SKILL.md'),
+    promptName: 'standalone-SKILL.md',
   });
 
   installSkillPackage(root, {
@@ -83,8 +83,8 @@ function main(): void {
     targetDir: join(skillsRoot, 'mcbuild-large'),
     skillDocSrc: join(root, 'skills', 'mcbuild-large', 'SKILL.md'),
     aestheticsSrc,
-    promptSrc: join(root, 'prompts', 'large-build.md'),
-    promptName: 'large-build.md',
+    promptSrc: join(root, 'prompts', 'mcbuild-large', 'SKILL.md'),
+    promptName: 'standalone-SKILL.md',
     includeStitcher: true,
   });
 }

@@ -7,7 +7,7 @@ description: All-in-one self-contained mega-scale Minecraft 1.21.4 modular archi
 
 Upload this single file as a **Skill** (or paste it as a system prompt) into any AI running inside a **VM / sandbox** (or even a plain web chat). **Everything is embedded inside this one file** — repo cloning setup, 3-stage modular pipeline, complete `.mcassembly.json` `v1.0` + `.mcbuild.json` `v1.1` schemas, Python HTML stitching, and the full Minecraft **1.21.4** beauty & aesthetics guide.
 
-> **Single-Building Projects (`<= 96–128` blocks):** Use **[single-build.md](single-build.md)** instead.
+> **Single-Building Projects (`<= 96–128` blocks):** Use **[prompts/mcbuild/SKILL.md](../mcbuild/SKILL.md)** instead.
 
 ---
 

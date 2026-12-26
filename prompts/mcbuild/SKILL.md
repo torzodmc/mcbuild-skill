@@ -7,7 +7,7 @@ description: All-in-one self-contained Minecraft 1.21.4 single-building architec
 
 Upload this single file as a **Skill** (or paste it as a system prompt) into any AI running inside a **VM / sandbox** (or even a plain web chat). **Everything is embedded inside this one file** — repo cloning setup, full build & visual QA workflow, complete `.mcbuild.json` v1.1 DSL schema, and the full Minecraft **1.21.4** beauty & aesthetics guide.
 
-> **Mega-Scale Multi-Building Complexes (`100–500+` blocks, up to `1024×384×1024`):** Use **[large-build.md](large-build.md)** (`.mcassembly.json` + modular `modules/*.mcbuild.json`).
+> **Mega-Scale Multi-Building Complexes (`100–500+` blocks, up to `1024×384×1024`):** Use **[prompts/mcbuild-large/SKILL.md](../mcbuild-large/SKILL.md)** (`.mcassembly.json` + modular `modules/*.mcbuild.json`).
 
 ---
 
