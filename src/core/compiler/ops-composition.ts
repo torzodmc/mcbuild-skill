@@ -113,6 +113,11 @@ export function offsetBuildOp(op: BuildOp, off: Vec3): BuildOp {
         path: op.path.map((p) => shiftVecExpr(p, off)),
         into: shiftVecExpr(op.into, off),
       };
+    case 'rail_track':
+      return {
+        ...op,
+        path: op.path.map((p) => shiftVecExpr(p, off)),
+      };
     case 'water_stream':
       return { ...op, source: shiftVecExpr(op.source, off) };
     case 'place':
@@ -208,6 +213,8 @@ export function executePlaceOp(
           ...te,
           signLines: te.signLines ? [...te.signLines] : undefined,
           items: te.items ? te.items.map((it) => ({ ...it })) : undefined,
+          disabledSlots: te.disabledSlots ? [...te.disabledSlots] : undefined,
+          extraNbt: te.extraNbt ? structuredClone(te.extraNbt) : undefined,
         });
       }
     }
@@ -487,6 +494,8 @@ export function executeMirrorOp(
         ...item.te,
         signLines: item.te.signLines ? [...item.te.signLines] : undefined,
         items: item.te.items ? item.te.items.map((it) => ({ ...it })) : undefined,
+        disabledSlots: item.te.disabledSlots ? [...item.te.disabledSlots] : undefined,
+        extraNbt: item.te.extraNbt ? structuredClone(item.te.extraNbt) : undefined,
       });
     }
   }

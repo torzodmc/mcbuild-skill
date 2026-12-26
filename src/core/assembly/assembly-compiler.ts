@@ -75,7 +75,13 @@ function isAutoStateCandidate(name: string): boolean {
     name.endsWith('_wall') ||
     name.endsWith('_pane') ||
     name === 'minecraft:iron_bars' ||
-    name === 'minecraft:redstone_wire'
+    name === 'minecraft:redstone_wire' ||
+    name === 'minecraft:rail' ||
+    name === 'minecraft:powered_rail' ||
+    name === 'minecraft:detector_rail' ||
+    name === 'minecraft:activator_rail' ||
+    name === 'minecraft:chest' ||
+    name === 'minecraft:trapped_chest'
   );
 }
 
@@ -89,13 +95,13 @@ function addSeamNeighborCoords(
   const push = (x: number, y: number, z: number) => {
     if (world.inBounds(x, y, z)) seamSet.add(world.index(x, y, z));
   };
-  push(wx, wy, wz);
-  push(wx + 1, wy, wz);
-  push(wx - 1, wy, wz);
-  push(wx, wy + 1, wz);
-  push(wx, wy - 1, wz);
-  push(wx, wy, wz + 1);
-  push(wx, wy, wz - 1);
+  for (let dy = -1; dy <= 1; dy++) {
+    push(wx, wy + dy, wz);
+    push(wx + 1, wy + dy, wz);
+    push(wx - 1, wy + dy, wz);
+    push(wx, wy + dy, wz + 1);
+    push(wx, wy + dy, wz - 1);
+  }
 }
 
 function assembleFromModules(

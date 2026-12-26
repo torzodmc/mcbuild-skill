@@ -34,6 +34,7 @@ import { parseShotSpecString, planRoomCameraShots, planStairCameraShots } from '
 import { exportLitematic, exportMultiRegionLitematic, importLitematic } from '../core/schematic/litematic.ts';
 import { exportSpongeSchem, exportSparseSpongeSchem, importSpongeSchem } from '../core/schematic/sponge-schem.ts';
 import { exportVanillaStructure, importVanillaStructure } from '../core/schematic/vanilla-nbt.ts';
+import { SimulationEngine } from '../core/sim/simulation-engine.ts';
 import type { VoxelGrid } from '../core/voxel-grid.ts';
 
 const THIS_FILE = fileURLToPath(import.meta.url);
@@ -90,6 +91,7 @@ function printHelp(): void {
 
 Usage:
   mcbuild check <file.mcbuild.json|.mcassembly.json> [--no-render] [--no-launcher] [--png out.png] [--split] [--out-dir <dir>] [--wireframe] [--focus id|x0,y0,z0,x1,y1,z1]
+  mcbuild sim <file.mcbuild.json> [--ticks 200] [--trigger <id>] [--inspect x,y,z] [--json]
   mcbuild render <file.mcbuild.json|.mcassembly.json> [-o out.png] [--views ...] [--split] [--out-dir <dir>] [--wireframe] [--focus id|x0,y0,z0,x1,y1,z1] [--no-markers]
   mcbuild snap <file.mcbuild.json|.mcassembly.json|.litematic|.schem|.nbt> [--all-rooms] [--corners] [--all-stairs] [--all-floors] [--zone <id>] [--shot "..."] [--shots-file <json>] [--size WxH] [--out-dir <dir>] [--no-markers]
   mcbuild inspect <file.mcbuild.json|.mcassembly.json> [--summary] [--slice-y 0,2,5] [--slice-z N] [--elevation]
@@ -1383,10 +1385,11 @@ async function main(): Promise<void> {
       process.exit(1);
     }
     const absFile = resolve(process.cwd(), fileArg);
+    const compileOnly = args.includes('--compile-only');
     if (detectKind(absFile) === 'assembly') {
       const compiled = loadAndCompileAssembly(absFile, registry);
       console.log(renderAssemblySummaryText(compiled));
-      if (compiled.stats.errorCount > 0) process.exit(1);
+      if (!compileOnly && compiled.stats.errorCount > 0) process.exit(1);
       return;
     }
     const compiled = loadAndCompileBlueprintWithAreas(absFile, registry);
@@ -1395,7 +1398,7 @@ async function main(): Promise<void> {
 
     if (args.includes('--summary')) {
       console.log(renderBuildSummary(compiled, spatial));
-      if (compiled.stats.errorCount > 0) process.exit(1);
+      if (!compileOnly && compiled.stats.errorCount > 0) process.exit(1);
       return;
     }
 
@@ -1455,7 +1458,7 @@ async function main(): Promise<void> {
       }
     }
 
-    if (compiled.stats.errorCount > 0) {
+    if (!compileOnly && compiled.stats.errorCount > 0) {
       process.exit(1);
     }
     return;
@@ -1526,6 +1529,70 @@ async function main(): Promise<void> {
     console.log(
       `Exported ${ext} (${bytes.byteLength} bytes, ${compiled.stats.nonAirBlocks} blocks, DataVersion=${meta.mcDataVersion}) -> ${absOut}`
     );
+    return;
+  }
+
+  if (cmd === 'sim') {
+    const fileArg = args[1];
+    if (!fileArg) {
+      console.error('Usage: mcbuild sim <file.mcbuild.json> [--ticks 200] [--trigger <id>] [--inspect x,y,z] [--json]');
+      process.exit(1);
+    }
+    const absFile = resolve(process.cwd(), fileArg);
+    const compiled = loadAndCompileBlueprintWithAreas(absFile, registry);
+    const ticks = Math.max(0, parseInt(getArgValue(args, '--ticks') ?? '200', 10) || 200);
+    const triggers = getAllArgValues(args, '--trigger');
+    const inspects = getAllArgValues(args, '--inspect');
+    const asJson = args.includes('--json');
+
+    const engine = new SimulationEngine(compiled.grid, registry, {
+      config: compiled.simulation,
+    });
+    for (const tid of triggers) {
+      engine.runTrigger(tid);
+    }
+    engine.stepTicks(ticks);
+
+    const stats = engine.getStats();
+    const inspectedBlocks = inspects
+      .map((raw) => raw.split(',').map((s) => parseInt(s.trim(), 10)))
+      .filter((n) => n.length === 3 && n.every((v) => !Number.isNaN(v)))
+      .map((pos) => engine.inspectBlock([pos[0], pos[1], pos[2]]));
+
+    if (asJson) {
+      console.log(JSON.stringify({ stats, inspectedBlocks }, null, 2));
+      return;
+    }
+
+    console.log(`=== Simulation Report: ${compiled.blueprint.meta.name} (${stats.tick} ticks / ${stats.elapsedSec}s) ===`);
+    console.log(
+      `Entities: ${stats.mobCount} mobs | ${stats.minecartCount} minecarts | ${stats.itemEntityCount} dropped items`
+    );
+    console.log(
+      `Totals: spawned=${stats.totalMobsSpawned}, killed=${stats.totalMobsKilled}, dropped=${stats.totalItemsDropped}, collected=${stats.totalItemsCollected}, xp=${stats.totalXpCollected}`
+    );
+    if (stats.collectedLoot.length > 0) {
+      console.log('Collected Loot:');
+      for (const l of stats.collectedLoot) {
+        console.log(`  - ${l.item.replace(/^minecraft:/, '')}: ${l.count} (~${l.perHour}/hr)`);
+      }
+    }
+    for (const blk of inspectedBlocks) {
+      if (!blk) continue;
+      console.log(
+        `Block @ [${blk.pos.join(',')}]: ${formatBlockState(blk.state)} | power=${blk.redstonePower} (strong=${blk.strongPower}, weak=${blk.weakPower})`
+      );
+      if (blk.container) {
+        console.log(
+          `  Container "${blk.container.title}" (${blk.container.items.length}/${blk.container.totalSlots} slots, comparator=${blk.container.comparatorSignal}):`
+        );
+        for (const it of blk.container.items) {
+          console.log(
+            `    slot ${it.slot}: ${it.id.replace(/^minecraft:/, '')} x${it.count}${it.customName ? ` ("${it.customName}")` : ''}`
+          );
+        }
+      }
+    }
     return;
   }
 

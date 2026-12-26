@@ -1,0 +1,129 @@
+{
+  "version": "1.2",
+  "meta": {
+    "name": "Iron Golem Farm (Lava Blade)",
+    "author": "MCBuild Architect",
+    "description": "Authentic working Iron Golem farm: 3 Villagers with beds panicked by a trapped Zombie in a minecart summon Iron Golems onto a flowing water platform into a sign/gate-suspended head-height Lava Blade, dropping Iron Ingots & Poppies into hoppers and a double chest.",
+    "style": "technical_farm",
+    "mode": "technical",
+    "size": [18, 13, 15],
+    "front": "north",
+    "mcDataVersion": 4189
+  },
+  "palettes": {
+    "$base": "polished_deepslate",
+    "$wall": [
+      { "block": "stone_bricks", "weight": 75 },
+      { "block": "cracked_stone_bricks", "weight": 25 }
+    ],
+    "$trim": "deepslate_bricks"
+  },
+  "passes": [
+    {
+      "id": "1_foundation_and_collection",
+      "description": "Base plinth, double chest storage, and 3x3 hopper kill floor",
+      "ops": [
+        { "op": "plane", "from": [1, 0, 1], "to": [16, 0, 13], "block": "$base" },
+        { "op": "double_chest", "leftPos": [13, 1, 3], "facing": "north" },
+        { "op": "sign", "pos": [13, 1, 2], "block": "oak_sign", "facing": "north", "lines": ["IRON FARM", "OUTPUT", "", ""] },
+        {
+          "op": "hopper_chain",
+          "path": [
+            [13, 1, 8],
+            [13, 1, 7],
+            [13, 1, 6],
+            [13, 1, 5],
+            [13, 1, 4]
+          ],
+          "into": [13, 1, 3]
+        },
+        { "op": "redstone_component", "kind": "hopper", "pos": [12, 1, 6], "outputsTo": "east" },
+        { "op": "redstone_component", "kind": "hopper", "pos": [14, 1, 6], "outputsTo": "west" },
+        { "op": "redstone_component", "kind": "hopper", "pos": [12, 1, 7], "outputsTo": "east" },
+        { "op": "redstone_component", "kind": "hopper", "pos": [14, 1, 7], "outputsTo": "west" },
+        { "op": "redstone_component", "kind": "hopper", "pos": [12, 1, 8], "outputsTo": "east" },
+        { "op": "redstone_component", "kind": "hopper", "pos": [14, 1, 8], "outputsTo": "west" }
+      ]
+    },
+    {
+      "id": "2_villager_panic_pod",
+      "description": "Glass-walled villager sleeping chamber with 3 beds and trapped zombie minecart alcove",
+      "ops": [
+        { "op": "box", "from": [3, 1, 5], "to": [10, 1, 9], "block": "oak_planks" },
+        { "op": "box", "from": [3, 2, 5], "to": [10, 5, 9], "block": "glass", "mode": "walls" },
+        { "op": "box", "from": [3, 2, 5], "to": [10, 5, 9], "block": "$trim", "mode": "frame" },
+        { "op": "bed", "footPos": [5, 2, 6], "facing": "west", "color": "red" },
+        { "op": "bed", "footPos": [5, 2, 7], "facing": "west", "color": "red" },
+        { "op": "bed", "footPos": [5, 2, 8], "facing": "west", "color": "red" },
+        { "op": "box", "from": [7, 2, 6], "to": [7, 2, 8], "block": "smooth_stone_slab[type=bottom]" },
+        { "op": "set", "pos": [9, 2, 7], "block": "rail[shape=north_south]" },
+        { "op": "set", "pos": [4, 5, 7], "block": "lantern[hanging=true]" },
+        { "op": "set", "pos": [9, 5, 7], "block": "lantern[hanging=true]" }
+      ]
+    },
+    {
+      "id": "3_spawning_deck_and_water_flush",
+      "description": "Elevated spawning platform with 8-block flowing water stream flushing Iron Golems straight off edge at X=11 into kill chute X=12..14",
+      "ops": [
+        { "op": "box", "from": [3, 6, 4], "to": [11, 6, 10], "block": "$wall" },
+        { "op": "box", "from": [3, 7, 4], "to": [11, 9, 10], "block": "glass", "mode": "walls" },
+        { "op": "box", "from": [3, 7, 4], "to": [11, 9, 10], "block": "$trim", "mode": "frame" },
+        { "op": "box", "from": [11, 7, 6], "to": [11, 9, 8], "block": "air" },
+        { "op": "water_stream", "source": [4, 7, 5], "direction": "east", "length": 8 },
+        { "op": "water_stream", "source": [4, 7, 6], "direction": "east", "length": 8 },
+        { "op": "water_stream", "source": [4, 7, 7], "direction": "east", "length": 8 },
+        { "op": "water_stream", "source": [4, 7, 8], "direction": "east", "length": 8 },
+        { "op": "water_stream", "source": [4, 7, 9], "direction": "east", "length": 8 }
+      ]
+    },
+    {
+      "id": "4_lava_blade_kill_chute",
+      "description": "Glass kill chute X=12..14 with open fence gates at Y=3 holding head-height Lava Blade at Y=4 while drops fall safely onto Y=1 hoppers",
+      "ops": [
+        { "op": "box", "from": [11, 2, 5], "to": [15, 9, 9], "block": "glass", "mode": "walls" },
+        { "op": "box", "from": [11, 2, 5], "to": [15, 9, 9], "block": "$trim", "mode": "frame" },
+        { "op": "box", "from": [11, 8, 6], "to": [11, 9, 8], "block": "air" },
+        { "op": "box", "from": [11, 7, 6], "to": [11, 7, 8], "block": "water[level=7]" },
+        { "op": "box", "from": [12, 3, 6], "to": [14, 3, 8], "block": "oak_fence_gate[facing=north,open=true]" },
+        { "op": "box", "from": [12, 4, 6], "to": [14, 4, 8], "block": "lava[level=0]" },
+        { "op": "set", "pos": [3, 10, 4], "block": "lantern[hanging=false]" },
+        { "op": "set", "pos": [15, 10, 5], "block": "lantern[hanging=false]" },
+        { "op": "set", "pos": [15, 10, 9], "block": "lantern[hanging=false]" }
+      ]
+    }
+  ],
+  "simulation": {
+    "enabled": true,
+    "autoStart": true,
+    "tickRate": 20,
+    "randomTickSpeed": 0,
+    "spawners": [
+      {
+        "id": "iron_golem_summoner",
+        "type": "villager_golem",
+        "mob": "iron_golem",
+        "from": [4, 7, 6],
+        "to": [9, 7, 8],
+        "intervalTicks": 100,
+        "count": 1,
+        "maxNearby": 3,
+        "enabled": true
+      }
+    ],
+    "entities": [
+      { "type": "villager", "pos": [6.5, 2, 6.5], "facing": "east" },
+      { "type": "villager", "pos": [6.5, 2, 7.5], "facing": "east" },
+      { "type": "villager", "pos": [6.5, 2, 8.5], "facing": "east" },
+      { "type": "zombie", "pos": [9.5, 2.06, 7.5], "facing": "west", "inMinecart": true, "nameTag": "Scarecrow" },
+      { "type": "iron_golem", "pos": [7.5, 7, 7.5], "facing": "east" }
+    ],
+    "triggers": [
+      {
+        "id": "spawn_golem",
+        "label": "Summon Iron Golem",
+        "action": "trigger_spawner",
+        "spawnerId": "iron_golem_summoner"
+      }
+    ]
+  }
+}

@@ -164,6 +164,13 @@ export function getBlockLightEmission(state: CanonicalBlockState): number {
   if (n === 'minecraft:redstone_lamp') {
     return state.properties.lit === 'true' ? 15 : 0;
   }
+  if (
+    n === 'minecraft:furnace' ||
+    n === 'minecraft:blast_furnace' ||
+    n === 'minecraft:smoker'
+  ) {
+    return state.properties.lit === 'true' ? 13 : 0;
+  }
   if (n === 'minecraft:torch' || n === 'minecraft:wall_torch') return 14;
   if (
     n === 'minecraft:soul_lantern' ||
@@ -173,7 +180,12 @@ export function getBlockLightEmission(state: CanonicalBlockState): number {
   ) {
     return 10;
   }
-  if (n === 'minecraft:redstone_torch' || n === 'minecraft:redstone_wall_torch') return 7;
+  if (n === 'minecraft:redstone_torch' || n === 'minecraft:redstone_wall_torch') {
+    return state.properties.lit === 'false' ? 0 : 7;
+  }
+  if (n === 'minecraft:repeater' && state.properties.powered === 'true') {
+    return 7;
+  }
   if (n.endsWith('candle') && state.properties.lit === 'true') {
     const count = Number(state.properties.candles ?? '1');
     return Math.min(12, Math.max(3, count * 3));

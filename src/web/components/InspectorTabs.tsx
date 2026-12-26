@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   CheckCircle2,
   ClipboardCopy,
   Code2,
   Package,
   Play,
+  Sparkles,
   XCircle,
 } from 'lucide-react';
 import type { BuildStats, LintIssue, Vec3 } from '../../core/types.ts';
+import type { SimStatsSnapshot } from '../../core/sim/sim-types.ts';
 
 interface InspectorTabsProps {
   buildName: string;
@@ -18,12 +21,16 @@ interface InspectorTabsProps {
   jsonSource: string;
   compileError: string | null;
   focusEditorSeq?: number;
+  simStats?: SimStatsSnapshot | null;
+  simPlaying?: boolean;
+  onToggleSpawner?: (spawnerId: string, enabled: boolean) => void;
+  onTriggerSpawnerNow?: (spawnerId: string) => void;
   onChangeJsonSource: (next: string) => void;
   onRecompile: (overrideJson?: string) => void;
   onFocusVoxel: (pos: Vec3) => void;
 }
 
-type TabId = 'materials' | 'diagnostics' | 'editor';
+type TabId = 'materials' | 'diagnostics' | 'simulation' | 'editor';
 
 export function InspectorTabs({
   buildName,
@@ -33,6 +40,10 @@ export function InspectorTabs({
   jsonSource,
   compileError,
   focusEditorSeq,
+  simStats = null,
+  simPlaying = false,
+  onToggleSpawner,
+  onTriggerSpawnerNow,
   onChangeJsonSource,
   onRecompile,
   onFocusVoxel,
@@ -130,23 +141,23 @@ export function InspectorTabs({
       </div>
 
       {/* Tab Navigation */}
-      <div className="grid grid-cols-3 border-b border-slate-800 bg-slate-950/50 text-xs font-medium">
+      <div className="grid grid-cols-4 border-b border-slate-800 bg-slate-950/50 text-[11px] font-medium">
         <button
           type="button"
           onClick={() => setActiveTab('materials')}
-          className={`flex items-center justify-center gap-1.5 py-2.5 border-b-2 transition ${
+          className={`flex items-center justify-center gap-1 py-2.5 border-b-2 transition ${
             activeTab === 'materials'
               ? 'border-emerald-400 text-emerald-300 bg-slate-900'
               : 'border-transparent text-slate-400 hover:text-slate-200'
           }`}
         >
           <Package className="h-3.5 w-3.5" />
-          <span>Materials</span>
+          <span>Blocks</span>
         </button>
         <button
           type="button"
           onClick={() => setActiveTab('diagnostics')}
-          className={`flex items-center justify-center gap-1.5 py-2.5 border-b-2 transition ${
+          className={`flex items-center justify-center gap-1 py-2.5 border-b-2 transition ${
             activeTab === 'diagnostics'
               ? 'border-emerald-400 text-emerald-300 bg-slate-900'
               : 'border-transparent text-slate-400 hover:text-slate-200'
@@ -157,15 +168,27 @@ export function InspectorTabs({
         </button>
         <button
           type="button"
+          onClick={() => setActiveTab('simulation')}
+          className={`flex items-center justify-center gap-1 py-2.5 border-b-2 transition ${
+            activeTab === 'simulation'
+              ? 'border-emerald-400 text-emerald-300 bg-slate-900'
+              : 'border-transparent text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <Activity className={`h-3.5 w-3.5 ${simPlaying ? 'text-emerald-400' : ''}`} />
+          <span>Sim</span>
+        </button>
+        <button
+          type="button"
           onClick={() => setActiveTab('editor')}
-          className={`flex items-center justify-center gap-1.5 py-2.5 border-b-2 transition ${
+          className={`flex items-center justify-center gap-1 py-2.5 border-b-2 transition ${
             activeTab === 'editor'
               ? 'border-emerald-400 text-emerald-300 bg-slate-900'
               : 'border-transparent text-slate-400 hover:text-slate-200'
           }`}
         >
           <Code2 className="h-3.5 w-3.5" />
-          <span>Blueprint</span>
+          <span>JSON</span>
           {compileError && (
             <span className="h-1.5 w-1.5 rounded-full bg-red-400" title="Compile error" />
           )}
@@ -277,6 +300,135 @@ export function InspectorTabs({
                   )}
                 </button>
               ))
+            )}
+          </div>
+        )}
+
+        {activeTab === 'simulation' && (
+          <div className="flex flex-col gap-3 text-xs">
+            {!simStats ? (
+              <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-4 text-center text-slate-400">
+                Live Redstone &amp; Farm Simulation runs on single-build blueprints and schematics.
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="rounded-md border border-slate-800 bg-slate-950/70 p-2">
+                    <div className="font-mono text-sm font-bold text-emerald-300">
+                      {simStats.totalItemsCollected}
+                    </div>
+                    <div className="text-[10px] text-slate-400">Collected</div>
+                  </div>
+                  <div className="rounded-md border border-slate-800 bg-slate-950/70 p-2">
+                    <div className="font-mono text-sm font-bold text-rose-300">
+                      {simStats.totalMobsKilled}
+                    </div>
+                    <div className="text-[10px] text-slate-400">Mobs Killed</div>
+                  </div>
+                  <div className="rounded-md border border-slate-800 bg-slate-950/70 p-2">
+                    <div className="font-mono text-sm font-bold text-sky-300">
+                      {simStats.elapsedSec}s
+                    </div>
+                    <div className="text-[10px] text-slate-400">Sim Time</div>
+                  </div>
+                </div>
+
+                {/* Farm Loot Ledger */}
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 overflow-hidden">
+                  <div className="border-b border-slate-800 bg-slate-900/90 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-300">
+                    Farm Loot Output (Storage Containers)
+                  </div>
+                  {simStats.collectedLoot.length === 0 ? (
+                    <div className="px-3 py-4 text-center text-[11px] text-slate-500">
+                      {simStats.tick > 0 ? (
+                        <>Simulating — waiting for farm drops to enter storage containers…</>
+                      ) : (
+                        <>
+                          Press <strong>Run</strong> in the top-left Sim bar to watch farms produce loot!
+                        </>
+                      )}
+                    </div>
+                  ) : (
+                    <table className="w-full text-left text-xs">
+                      <thead className="border-b border-slate-800 text-[10px] uppercase text-slate-400">
+                        <tr>
+                          <th className="px-2.5 py-1.5">Item</th>
+                          <th className="px-2 py-1.5 text-right">Qty</th>
+                          <th className="px-2.5 py-1.5 text-right">Est / hr</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800/70">
+                        {simStats.collectedLoot.map((l) => (
+                          <tr key={l.item} className="hover:bg-slate-800/40">
+                            <td className="px-2.5 py-1 font-mono text-[11px] text-slate-200">
+                              {l.item.replace(/^minecraft:/, '')}
+                            </td>
+                            <td className="px-2 py-1 text-right font-mono font-semibold text-emerald-300">
+                              {l.count}
+                            </td>
+                            <td className="px-2.5 py-1 text-right font-mono text-[11px] text-amber-300">
+                              {l.perHour.toLocaleString()}/hr
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+
+                {/* Spawners */}
+                {simStats.spawners.length > 0 && (
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/60 overflow-hidden">
+                    <div className="border-b border-slate-800 bg-slate-900/90 px-2.5 py-1.5 text-[11px] font-semibold text-sky-300">
+                      Configured Spawners ({simStats.spawners.length})
+                    </div>
+                    <div className="divide-y divide-slate-800/70 p-2 flex flex-col gap-1.5">
+                      {simStats.spawners.map((sp) => (
+                        <div key={sp.id} className="flex items-center justify-between gap-2 pt-1 first:pt-0">
+                          <div className="min-w-0">
+                            <div className="truncate font-mono text-[11px] text-slate-200">
+                              {sp.id} <span className="text-slate-500">({sp.type})</span>
+                            </div>
+                            <div className="text-[10px] text-slate-400">
+                              {sp.mobLabel} · every {(sp.intervalTicks / 20).toFixed(1)}s · spawned {sp.totalSpawned}
+                            </div>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => onToggleSpawner?.(sp.id, !sp.enabled)}
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                sp.enabled
+                                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                                  : 'bg-slate-800 text-slate-400 border border-slate-700'
+                              }`}
+                            >
+                              {sp.enabled ? 'ON' : 'OFF'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onTriggerSpawnerNow?.(sp.id)}
+                              className="flex items-center gap-0.5 rounded bg-sky-500/20 border border-sky-500/40 px-1.5 py-0.5 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/30"
+                              title="Spawn immediately"
+                            >
+                              <Sparkles className="h-2.5 w-2.5" />
+                              Spawn
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-2.5 text-[11px] text-slate-400 leading-relaxed">
+                  <strong className="text-slate-200">Interactive Controls:</strong> Click any{' '}
+                  <span className="text-emerald-300">lever, button, repeater, comparator, door, or trapdoor</span>{' '}
+                  in 3D to toggle it live. Click any{' '}
+                  <span className="text-amber-300">chest, hopper, dispenser, crafter, minecart, or mob</span>{' '}
+                  to inspect its exact live inventory, power level, or HP!
+                </div>
+              </>
             )}
           </div>
         )}

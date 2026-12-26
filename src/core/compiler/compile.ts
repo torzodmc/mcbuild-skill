@@ -2,6 +2,7 @@ import type {
   BuildStats,
   LintIssue,
   RawBlocksJson,
+  ResolvedSimulationConfig,
   ResolvedZone,
   ResolvedZoneOpening,
   Vec3,
@@ -41,11 +42,14 @@ import {
   executeStairsRunOp,
 } from './ops-architecture.ts';
 import {
+  canonicalBlockEntityId,
   executeContainerOp,
   executeHopperChainOp,
+  executeRailTrackOp,
   executeRedstoneComponentOp,
   executeSignOp,
   executeWaterStreamOp,
+  normalizeItemStacks,
 } from './ops-redstone.ts';
 import {
   executeClearanceOp,
@@ -70,6 +74,7 @@ export interface CompiledBuild {
   grid: VoxelGrid;
   passSnapshots: CompiledPassSnapshot[];
   zones: Record<string, ResolvedZone>;
+  simulation?: ResolvedSimulationConfig;
   issues: LintIssue[];
   stats: BuildStats;
 }
@@ -273,6 +278,14 @@ function executeSingleOp(
         seed
       );
       break;
+    case 'rail_track':
+      executeRailTrackOp(
+        grid,
+        { ...op, path: op.path.map((p) => rv(p, ctx)) } as ResolvedOp<typeof op>,
+        ctx,
+        seed
+      );
+      break;
     case 'hopper_chain':
       executeHopperChainOp(
         grid,
@@ -383,13 +396,20 @@ export interface CompileBlueprintOptions {
   loadedAreas?: Record<string, AreaBlueprint>;
 }
 
+const AUTO_PASS_SNAPSHOT_VOLUME_LIMIT = 500_000;
+
 export function compileBlueprint(
   blueprint: BuildBlueprint,
   registryOrJson: BlockRegistry | RawBlocksJson,
   extraLinter?: ExternalLinterFn,
   options?: CompileBlueprintOptions
 ): CompiledBuild {
-  const includeSnapshots = options?.includePassSnapshots !== false;
+  const totalVolume =
+    blueprint.meta.size[0] * blueprint.meta.size[1] * blueprint.meta.size[2];
+  const includeSnapshots =
+    options?.includePassSnapshots !== undefined
+      ? options.includePassSnapshots
+      : totalVolume <= AUTO_PASS_SNAPSHOT_VOLUME_LIMIT;
   const registry =
     registryOrJson instanceof BlockRegistry
       ? registryOrJson
@@ -525,6 +545,65 @@ export function compileBlueprint(
 
   resolveAutoStates(grid, ctx.explicitLocks, registry);
 
+  // Apply top-level world-space blockEntities & containers (overriding/merging per-op TEs)
+  const topBlockEntities = [
+    ...(blueprint.blockEntities ?? []),
+    ...(blueprint.containers ?? []),
+  ];
+  for (const be of topBlockEntities) {
+    const pos = resolveVec3Expr(be.pos, resolvedVars);
+    if (!grid.inBounds(pos[0], pos[1], pos[2])) continue;
+    const st = grid.get(pos[0], pos[1], pos[2]);
+    const prev = grid.getTileEntity(pos[0], pos[1], pos[2]);
+    grid.setTileEntity(pos, {
+      id: prev?.id ?? canonicalBlockEntityId(st.name),
+      signLines: be.signLines ? [...be.signLines, '', '', '', ''].slice(0, 4) : prev?.signLines,
+      items: be.items ? normalizeItemStacks(be.items) : prev?.items,
+      spawnerMob: be.spawnerMob ?? prev?.spawnerMob,
+      disabledSlots: be.crafterDisabledSlots ? [...be.crafterDisabledSlots] : prev?.disabledSlots,
+      lecternPage: be.lecternPage ?? prev?.lecternPage,
+      jukeboxRecord: be.jukeboxRecord ?? prev?.jukeboxRecord,
+      outputSignal: be.comparatorSignal ?? prev?.outputSignal,
+      extraNbt: prev?.extraNbt,
+    });
+  }
+
+  // Resolve top-level simulation config with $var expression evaluation
+  let resolvedSimulation: ResolvedSimulationConfig | undefined;
+  if (blueprint.simulation) {
+    const sim = blueprint.simulation;
+    resolvedSimulation = {
+      enabled: sim.enabled,
+      autoStart: sim.autoStart,
+      tickRate: sim.tickRate,
+      randomTickSpeed: sim.randomTickSpeed,
+      mobGriefing: sim.mobGriefing,
+      dayTime: sim.dayTime,
+      dimension: sim.dimension,
+      maxEntities: sim.maxEntities,
+      spawners: sim.spawners.map((sp) => ({
+        ...sp,
+        pos: sp.pos ? resolveVec3Expr(sp.pos, resolvedVars) : undefined,
+        from: sp.from ? resolveVec3Expr(sp.from, resolvedVars) : undefined,
+        to: sp.to ? resolveVec3Expr(sp.to, resolvedVars) : undefined,
+      })),
+      entities: sim.entities.map((ent) => ({
+        ...ent,
+        pos: [
+          evalNumExpr(ent.pos[0], resolvedVars),
+          evalNumExpr(ent.pos[1], resolvedVars),
+          evalNumExpr(ent.pos[2], resolvedVars),
+        ] as [number, number, number],
+        items: ent.items ? normalizeItemStacks(ent.items, 27) : undefined,
+      })),
+      triggers: sim.triggers.map((tr) => ({
+        ...tr,
+        pos: tr.pos ? resolveVec3Expr(tr.pos, resolvedVars) : undefined,
+        items: tr.items ? normalizeItemStacks(tr.items, 27) : undefined,
+      })),
+    };
+  }
+
   const issues: LintIssue[] = [...ctx.warnings];
   if (extraLinter) {
     issues.push(...extraLinter(grid, registry, blueprint, resolvedZones));
@@ -547,6 +626,7 @@ export function compileBlueprint(
     grid,
     passSnapshots,
     zones: resolvedZones,
+    ...(resolvedSimulation ? { simulation: resolvedSimulation } : {}),
     issues,
     stats,
   };

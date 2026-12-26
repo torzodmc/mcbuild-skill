@@ -1040,15 +1040,37 @@ export function executeDoubleChestOp(
   );
 
   if (op.items && op.items.length > 0) {
-    const leftItems = op.items.filter((i) => i.slot < 27);
-    const rightItems = op.items
-      .filter((i) => i.slot >= 27)
-      .map((i) => ({ ...i, slot: i.slot - 27 }));
-    if (leftItems.length > 0) {
-      grid.setTileEntity([lx, ly, lz], { id: chestId, items: leftItems });
+    // Auto-assign omitted slots 0..53; Mojang ChestBlock.COMBINER maps RIGHT=0..26, LEFT=27..53!
+    const used = new Set<number>();
+    for (const it of op.items) {
+      if (it.slot !== undefined) used.add(it.slot);
+    }
+    let nextSlot = 0;
+    const rightItems: Array<{ slot: number; id: string; count: number; customName?: string }> = [];
+    const leftItems: Array<{ slot: number; id: string; count: number; customName?: string }> = [];
+    for (const it of op.items) {
+      let slot = it.slot;
+      if (slot === undefined) {
+        while (used.has(nextSlot) && nextSlot < 54) nextSlot++;
+        slot = Math.min(nextSlot, 53);
+        used.add(slot);
+        nextSlot++;
+      }
+      const normId = it.id.startsWith('minecraft:') ? it.id : `minecraft:${it.id}`;
+      const entry = {
+        slot: slot < 27 ? slot : slot - 27,
+        id: normId,
+        count: it.count,
+        ...(it.customName ? { customName: it.customName } : {}),
+      };
+      if (slot < 27) rightItems.push(entry);
+      else leftItems.push(entry);
     }
     if (rightItems.length > 0) {
       grid.setTileEntity([lx + dx, ly, lz + dz], { id: chestId, items: rightItems });
+    }
+    if (leftItems.length > 0) {
+      grid.setTileEntity([lx, ly, lz], { id: chestId, items: leftItems });
     }
   }
 }

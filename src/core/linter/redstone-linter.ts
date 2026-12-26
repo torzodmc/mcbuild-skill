@@ -1,7 +1,7 @@
 import type { Dir6, HorizontalDir, LintIssue, Vec3 } from '../types.ts';
 import type { BlockRegistry } from '../registry/block-registry.ts';
 import { dirOffset } from '../registry/transform.ts';
-import { isFullSolidCube } from '../compiler/auto-state.ts';
+import { isFullSolidCube, isRedstoneConductor } from '../compiler/auto-state.ts';
 import { VoxelGrid, isAirName } from '../voxel-grid.ts';
 
 const VALID_HOPPER_TARGETS = new Set([
@@ -36,6 +36,9 @@ const IMMOVABLE_BLOCKS = new Set([
   'minecraft:crying_obsidian',
   'minecraft:bedrock',
   'minecraft:reinforced_deepslate',
+  'minecraft:barrier',
+  'minecraft:lodestone',
+  'minecraft:respawn_anchor',
   'minecraft:chest',
   'minecraft:trapped_chest',
   'minecraft:ender_chest',
@@ -53,6 +56,20 @@ const IMMOVABLE_BLOCKS = new Set([
   'minecraft:enchanting_table',
   'minecraft:brewing_stand',
   'minecraft:beacon',
+  'minecraft:jukebox',
+  'minecraft:lectern',
+  'minecraft:campfire',
+  'minecraft:soul_campfire',
+  'minecraft:sculk_sensor',
+  'minecraft:calibrated_sculk_sensor',
+  'minecraft:sculk_shrieker',
+  'minecraft:sculk_catalyst',
+  'minecraft:beehive',
+  'minecraft:bee_nest',
+  'minecraft:bell',
+  'minecraft:conduit',
+  'minecraft:chiseled_bookshelf',
+  'minecraft:decorated_pot',
 ]);
 
 const HORIZONTAL_DIRS: HorizontalDir[] = ['north', 'east', 'south', 'west'];
@@ -123,7 +140,7 @@ export function lintRedstone(grid: VoxelGrid, _registry: BlockRegistry): LintIss
       }
     }
 
-    // 3. Piston pushing directly into immovable block
+    // 3. Piston pushing directly into immovable block (note: shulker boxes are PushReaction.DESTROY in Java!)
     if (n === 'minecraft:piston' || n === 'minecraft:sticky_piston') {
       const facing = (state.properties.facing ?? 'north') as Dir6;
       const [dx, dy, dz] = dirOffset(facing);
@@ -132,7 +149,7 @@ export function lintRedstone(grid: VoxelGrid, _registry: BlockRegistry): LintIss
       const tz = z + dz;
       if (grid.inBounds(tx, ty, tz)) {
         const target = grid.getName(tx, ty, tz);
-        if (IMMOVABLE_BLOCKS.has(target) || target.endsWith('_shulker_box')) {
+        if (IMMOVABLE_BLOCKS.has(target)) {
           issues.push({
             severity: 'error',
             code: 'PISTON_IMMOVABLE_BLOCK',
@@ -145,17 +162,16 @@ export function lintRedstone(grid: VoxelGrid, _registry: BlockRegistry): LintIss
       }
     }
 
-    // 4. Water/lava colliding with washable redstone components
+    // 4. Water/lava colliding with washable redstone components (fluids flow horizontally & DOWN, never UP!)
     if (n === 'minecraft:water' || n === 'minecraft:lava') {
-      const dirs6: Vec3[] = [
+      const dirsFlow: Vec3[] = [
         [1, 0, 0],
         [-1, 0, 0],
-        [0, 1, 0],
         [0, -1, 0],
         [0, 0, 1],
         [0, 0, -1],
       ];
-      for (const [dx, dy, dz] of dirs6) {
+      for (const [dx, dy, dz] of dirsFlow) {
         const nx = x + dx;
         const ny = y + dy;
         const nz = z + dz;
@@ -267,11 +283,11 @@ export function lintRedstone(grid: VoxelGrid, _registry: BlockRegistry): LintIss
           const nz = z + oz;
           if (!grid.inBounds(nx, ny, nz)) continue;
           if (grid.getName(nx, ny, nz) !== 'minecraft:redstone_wire') continue;
-          // Same level always connects; +1/-1 connects if upper-corner space above lower wire isn't full solid blocking cut
+          // Same level always connects; +1/-1 connects if upper-corner space above lower wire isn't a conductor cutting it
           const lowerY = Math.min(y, ny);
           const lowX = dy === 1 ? x : nx;
           const lowZ = dy === 1 ? z : nz;
-          if (dy !== 0 && isFullSolidCube(grid.get(lowX, lowerY + 1, lowZ))) continue;
+          if (dy !== 0 && isRedstoneConductor(grid.get(lowX, lowerY + 1, lowZ))) continue;
 
           const nIdx = grid.index(nx, ny, nz);
           const prevDist = wireDist.get(nIdx);

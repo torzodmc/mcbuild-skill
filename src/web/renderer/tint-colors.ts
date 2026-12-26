@@ -50,7 +50,6 @@ const NON_OPAQUE_EXACT = new Set([
   'redstone_wire',
   'repeater',
   'comparator',
-  'observer',
   'hopper',
   'chest',
   'trapped_chest',

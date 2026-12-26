@@ -76,6 +76,8 @@ export class VoxelGrid implements VoxelVolume {
   readonly palette: CanonicalBlockState[];
   private readonly paletteIndex: Map<string, number>;
   readonly tileEntities: Map<number, TileEntityData>;
+  private nonAirMinY: number;
+  private nonAirMaxY: number;
 
   constructor(size: Vec3) {
     const sx = Math.max(1, Math.floor(size[0]));
@@ -86,6 +88,8 @@ export class VoxelGrid implements VoxelVolume {
     this.palette = [AIR_STATE];
     this.paletteIndex = new Map([[formatBlockState(AIR_STATE), 0]]);
     this.tileEntities = new Map();
+    this.nonAirMinY = sy;
+    this.nonAirMaxY = -1;
   }
 
   get volume(): number {
@@ -157,12 +161,17 @@ export class VoxelGrid implements VoxelVolume {
       if (!matchesBlockMask(current, mask)) return false;
     }
 
+    const prevState = this.palette[this.data[idx]];
     const pIdx = this.getOrAddPaletteIndex(state);
     this.data[idx] = pIdx;
+    if (pIdx !== 0) {
+      if (iy < this.nonAirMinY) this.nonAirMinY = iy;
+      if (iy > this.nonAirMaxY) this.nonAirMaxY = iy;
+    }
 
     // Drop stale tile entity if block was replaced by air or a different block type
     const existingTe = this.tileEntities.get(idx);
-    if (existingTe && isAirName(state.name)) {
+    if (existingTe && (isAirName(state.name) || (prevState && prevState.name !== state.name))) {
       this.tileEntities.delete(idx);
     }
     return true;
@@ -211,9 +220,16 @@ export class VoxelGrid implements VoxelVolume {
   }
 
   countNonAir(): number {
+    if (this.nonAirMaxY < this.nonAirMinY) return 0;
+    const layerSize = this.size[0] * this.size[2];
+    const start = this.nonAirMinY * layerSize;
+    const end = (this.nonAirMaxY + 1) * layerSize;
+    const data = this.data;
+    const palette = this.palette;
     let count = 0;
-    for (let i = 0; i < this.data.length; i++) {
-      if (this.data[i] !== 0 && !isAirName(this.palette[this.data[i]].name)) {
+    for (let i = start; i < end; i++) {
+      const pIdx = data[i];
+      if (pIdx !== 0 && !isAirName(palette[pIdx].name)) {
         count++;
       }
     }
@@ -223,16 +239,20 @@ export class VoxelGrid implements VoxelVolume {
   forEachNonAir(
     cb: (x: number, y: number, z: number, state: CanonicalBlockState, idx: number) => void
   ): void {
+    if (this.nonAirMaxY < this.nonAirMinY) return;
     const sx = this.size[0];
-    const sy = this.size[1];
     const sz = this.size[2];
-    let idx = 0;
-    for (let y = 0; y < sy; y++) {
+    const minY = this.nonAirMinY;
+    const maxY = this.nonAirMaxY;
+    const data = this.data;
+    const palette = this.palette;
+    let idx = minY * sx * sz;
+    for (let y = minY; y <= maxY; y++) {
       for (let z = 0; z < sz; z++) {
         for (let x = 0; x < sx; x++) {
-          const pIdx = this.data[idx];
+          const pIdx = data[idx];
           if (pIdx !== 0) {
-            const state = this.palette[pIdx];
+            const state = palette[pIdx];
             if (!isAirName(state.name)) {
               cb(x, y, z, state, idx);
             }
@@ -248,12 +268,18 @@ export class VoxelGrid implements VoxelVolume {
    * upper/lower door halves (1 item), bed head/foot (1 item), and wall variants.
    */
   computeBillOfMaterials(): MaterialEntry[] {
+    if (this.nonAirMaxY < this.nonAirMinY) return [];
     const counts = new Map<string, { block: string; count: number }>();
+    const layerSize = this.size[0] * this.size[2];
+    const start = this.nonAirMinY * layerSize;
+    const end = (this.nonAirMaxY + 1) * layerSize;
+    const data = this.data;
+    const palette = this.palette;
 
-    for (let i = 0; i < this.data.length; i++) {
-      const pIdx = this.data[i];
+    for (let i = start; i < end; i++) {
+      const pIdx = data[i];
       if (pIdx === 0) continue;
-      accumulateMaterialEntry(counts, this.palette[pIdx]);
+      accumulateMaterialEntry(counts, palette[pIdx]);
     }
 
     return finalizeMaterialEntries(counts);
@@ -262,6 +288,8 @@ export class VoxelGrid implements VoxelVolume {
   clone(): VoxelGrid {
     const copy = new VoxelGrid(this.size);
     copy.data.set(this.data);
+    copy.nonAirMinY = this.nonAirMinY;
+    copy.nonAirMaxY = this.nonAirMaxY;
     copy.palette.length = 0;
     copy.paletteIndex.clear();
     for (let i = 0; i < this.palette.length; i++) {
@@ -278,6 +306,7 @@ export class VoxelGrid implements VoxelVolume {
         pos: [...te.pos] as Vec3,
         signLines: te.signLines ? [...te.signLines] : undefined,
         items: te.items ? te.items.map((it) => ({ ...it })) : undefined,
+        disabledSlots: te.disabledSlots ? [...te.disabledSlots] : undefined,
         extraNbt: te.extraNbt ? structuredClone(te.extraNbt) : undefined,
       });
     }

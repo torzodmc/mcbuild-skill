@@ -8,6 +8,7 @@ import {
   type Resources,
 } from 'deepslate';
 import { mat4, vec3, vec4 } from 'gl-matrix';
+import type { SimEntity, SimParticle } from '../../core/sim/sim-types.ts';
 import type { CanonicalBlockState, Vec3, VoxelVolume } from '../../core/types.ts';
 import { isFullSolidCube } from '../../core/compiler/auto-state.ts';
 import { isAirName } from '../../core/voxel-grid.ts';
@@ -24,6 +25,8 @@ export type CameraPreset = 'iso' | 'north' | 'south' | 'east' | 'west' | 'top';
 export interface RaycastHit {
   pos: Vec3;
   state: CanonicalBlockState;
+  entityId?: string;
+  entityKind?: SimEntity['kind'];
 }
 
 class SurfaceCulledStructureProvider implements StructureProvider {
@@ -173,6 +176,8 @@ export class ViewportController {
 
   private highlightPos: Vec3 | null = null;
   private hoverPos: Vec3 | null = null;
+  private simEntities: ReadonlyArray<SimEntity> = [];
+  private selectedEntityId: string | null = null;
   private keysDown = new Set<string>();
   private draggingButton: number | null = null;
   private lastPointer: { x: number; y: number } = { x: 0, y: 0 };
@@ -398,6 +403,35 @@ export class ViewportController {
     if (pos && this.cameraMode === 'orbit') {
       vec3.set(this.target, pos[0] + 0.5, pos[1] + 0.5, pos[2] + 0.5);
       this.distance = Math.min(this.distance, 18);
+    }
+    this.dirtyRender = true;
+  }
+
+  setSelectedEntityId(entityId: string | null): void {
+    this.selectedEntityId = entityId;
+    this.dirtyRender = true;
+  }
+
+  updateDirtyVoxels(
+    dirtyVoxels: ReadonlyArray<Vec3>,
+    opts?: { geometryChanged?: boolean; lightChanged?: boolean }
+  ): void {
+    if (this.shaderRenderer instanceof WebGL2VoxelRenderer) {
+      this.shaderRenderer.updateDirtyVoxels(dirtyVoxels, opts);
+      this.dirtyRender = true;
+    } else if (dirtyVoxels.length > 0) {
+      this.rebuildStructure();
+    }
+  }
+
+  setSimulationRenderState(
+    entities: ReadonlyArray<SimEntity>,
+    particles: ReadonlyArray<SimParticle>,
+    frameAlpha: number
+  ): void {
+    this.simEntities = entities;
+    if (this.shaderRenderer instanceof WebGL2VoxelRenderer) {
+      this.shaderRenderer.setSimulationRenderState(entities, particles, frameAlpha);
     }
     this.dirtyRender = true;
   }
@@ -734,7 +768,8 @@ export class ViewportController {
   }
 
   /**
-   * Amanatides-Woo 3D Voxel DDA Raycast against active Y-sliced VoxelGrid.
+   * Unified 3D Raycast: tests live simulation entities (mobs, minecarts, items) AND
+   * Amanatides-Woo 3D Voxel DDA against the active Y-sliced VoxelGrid, returning whichever is closer!
    */
   raycastBlock(clientX: number, clientY: number): RaycastHit | null {
     if (!this.grid) return null;
@@ -764,7 +799,45 @@ export class ViewportController {
     );
     const rd = vec3.normalize(vec3.create(), vec3.sub(vec3.create(), far, ro));
 
-    // Intersect ray with grid AABB [0..sx, minY..maxY+1, 0..sz]
+    // 1. Test live simulation entities via ray-AABB slab intersection
+    let bestEntityT = Infinity;
+    let bestEntity: SimEntity | null = null;
+    for (let i = 0; i < this.simEntities.length; i++) {
+      const e = this.simEntities[i];
+      if (e.removed || e.kind === 'moving_piston') continue;
+      const hw = e.mob ? e.mob.width * 0.55 : e.kind === 'minecart' ? 0.55 : 0.25;
+      const h = e.mob ? e.mob.height : e.kind === 'minecart' ? 0.72 : 0.45;
+      const bMin = [e.x - hw, e.y, e.z - hw];
+      const bMax = [e.x + hw, e.y + h, e.z + hw];
+      let t0 = 0;
+      let t1 = bestEntityT;
+      let hit = true;
+      for (let a = 0; a < 3; a++) {
+        if (Math.abs(rd[a]) < 1e-8) {
+          if (ro[a] < bMin[a] || ro[a] > bMax[a]) {
+            hit = false;
+            break;
+          }
+        } else {
+          const inv = 1 / rd[a];
+          let n0 = (bMin[a] - ro[a]) * inv;
+          let n1 = (bMax[a] - ro[a]) * inv;
+          if (n0 > n1) [n0, n1] = [n1, n0];
+          t0 = Math.max(t0, n0);
+          t1 = Math.min(t1, n1);
+          if (t0 > t1) {
+            hit = false;
+            break;
+          }
+        }
+      }
+      if (hit && t0 < bestEntityT) {
+        bestEntityT = t0;
+        bestEntity = e;
+      }
+    }
+
+    // 2. Intersect ray with voxel grid AABB [0..sx, minY..maxY+1, 0..sz]
     const [sx, sy, sz] = this.grid.size;
     const minY = Math.max(0, this.yRange[0]);
     const maxY = Math.min(sy - 1, this.yRange[1]);
@@ -774,9 +847,13 @@ export class ViewportController {
     const boxMin = [0, minY, 0];
     const boxMax = [sx, maxY + 1, sz];
 
+    let hitsGrid = true;
     for (let axis = 0; axis < 3; axis++) {
       if (Math.abs(rd[axis]) < 1e-8) {
-        if (ro[axis] < boxMin[axis] || ro[axis] > boxMax[axis]) return null;
+        if (ro[axis] < boxMin[axis] || ro[axis] > boxMax[axis]) {
+          hitsGrid = false;
+          break;
+        }
       } else {
         const inv = 1 / rd[axis];
         let t1 = (boxMin[axis] - ro[axis]) * inv;
@@ -784,63 +861,90 @@ export class ViewportController {
         if (t1 > t2) [t1, t2] = [t2, t1];
         tMin = Math.max(tMin, t1);
         tMax = Math.min(tMax, t2);
-        if (tMin > tMax) return null;
-      }
-    }
-
-    const startT = Math.max(0, tMin - 0.001);
-    const startPos = vec3.scaleAndAdd(vec3.create(), ro, rd, startT);
-    let vx = Math.floor(startPos[0]);
-    let vy = Math.floor(startPos[1]);
-    let vz = Math.floor(startPos[2]);
-
-    const stepX = rd[0] >= 0 ? 1 : -1;
-    const stepY = rd[1] >= 0 ? 1 : -1;
-    const stepZ = rd[2] >= 0 ? 1 : -1;
-
-    const tDeltaX = Math.abs(rd[0]) < 1e-8 ? Infinity : Math.abs(1 / rd[0]);
-    const tDeltaY = Math.abs(rd[1]) < 1e-8 ? Infinity : Math.abs(1 / rd[1]);
-    const tDeltaZ = Math.abs(rd[2]) < 1e-8 ? Infinity : Math.abs(1 / rd[2]);
-
-    let tMaxX =
-      rd[0] >= 0 ? (vx + 1 - startPos[0]) * tDeltaX : (startPos[0] - vx) * tDeltaX;
-    let tMaxY =
-      rd[1] >= 0 ? (vy + 1 - startPos[1]) * tDeltaY : (startPos[1] - vy) * tDeltaY;
-    let tMaxZ =
-      rd[2] >= 0 ? (vz + 1 - startPos[2]) * tDeltaZ : (startPos[2] - vz) * tDeltaZ;
-
-    const maxSteps = sx + sy + sz + 32;
-    for (let i = 0; i < maxSteps; i++) {
-      if (
-        vx >= 0 &&
-        vx < sx &&
-        vy >= minY &&
-        vy <= maxY &&
-        vz >= 0 &&
-        vz < sz
-      ) {
-        const st = this.grid.get(vx, vy, vz);
-        if (!isAirName(st.name)) {
-          return { pos: [vx, vy, vz], state: st };
+        if (tMin > tMax) {
+          hitsGrid = false;
+          break;
         }
       }
+    }
 
-      if (tMaxX < tMaxY && tMaxX < tMaxZ) {
-        if (startT + tMaxX > tMax + 1) break;
-        vx += stepX;
-        tMaxX += tDeltaX;
-      } else if (tMaxY < tMaxZ) {
-        if (startT + tMaxY > tMax + 1) break;
-        vy += stepY;
-        tMaxY += tDeltaY;
-      } else {
-        if (startT + tMaxZ > tMax + 1) break;
-        vz += stepZ;
-        tMaxZ += tDeltaZ;
+    let bestBlockT = Infinity;
+    let blockHit: RaycastHit | null = null;
+    if (hitsGrid) {
+      const startT = Math.max(0, tMin - 0.001);
+      const startPos = vec3.scaleAndAdd(vec3.create(), ro, rd, startT);
+      let vx = Math.floor(startPos[0]);
+      let vy = Math.floor(startPos[1]);
+      let vz = Math.floor(startPos[2]);
+
+      const stepX = rd[0] >= 0 ? 1 : -1;
+      const stepY = rd[1] >= 0 ? 1 : -1;
+      const stepZ = rd[2] >= 0 ? 1 : -1;
+
+      const tDeltaX = Math.abs(rd[0]) < 1e-8 ? Infinity : Math.abs(1 / rd[0]);
+      const tDeltaY = Math.abs(rd[1]) < 1e-8 ? Infinity : Math.abs(1 / rd[1]);
+      const tDeltaZ = Math.abs(rd[2]) < 1e-8 ? Infinity : Math.abs(1 / rd[2]);
+
+      let tMaxX =
+        rd[0] >= 0 ? (vx + 1 - startPos[0]) * tDeltaX : (startPos[0] - vx) * tDeltaX;
+      let tMaxY =
+        rd[1] >= 0 ? (vy + 1 - startPos[1]) * tDeltaY : (startPos[1] - vy) * tDeltaY;
+      let tMaxZ =
+        rd[2] >= 0 ? (vz + 1 - startPos[2]) * tDeltaZ : (startPos[2] - vz) * tDeltaZ;
+
+      let curT = startT;
+      const maxSteps = sx + sy + sz + 32;
+      for (let i = 0; i < maxSteps; i++) {
+        if (
+          vx >= 0 &&
+          vx < sx &&
+          vy >= minY &&
+          vy <= maxY &&
+          vz >= 0 &&
+          vz < sz
+        ) {
+          const st = this.grid.get(vx, vy, vz);
+          if (!isAirName(st.name)) {
+            bestBlockT = curT;
+            blockHit = { pos: [vx, vy, vz], state: st };
+            break;
+          }
+        }
+
+        if (tMaxX < tMaxY && tMaxX < tMaxZ) {
+          curT = startT + tMaxX;
+          if (curT > tMax + 1) break;
+          vx += stepX;
+          tMaxX += tDeltaX;
+        } else if (tMaxY < tMaxZ) {
+          curT = startT + tMaxY;
+          if (curT > tMax + 1) break;
+          vy += stepY;
+          tMaxY += tDeltaY;
+        } else {
+          curT = startT + tMaxZ;
+          if (curT > tMax + 1) break;
+          vz += stepZ;
+          tMaxZ += tDeltaZ;
+        }
       }
     }
 
-    return null;
+    if (bestEntity && bestEntityT <= bestBlockT + 0.15) {
+      const bx = Math.floor(bestEntity.x);
+      const by = Math.floor(bestEntity.y);
+      const bz = Math.floor(bestEntity.z);
+      return {
+        pos: [bx, by, bz],
+        state: this.grid.inBounds(bx, by, bz)
+          ? this.grid.get(bx, by, bz)
+          : { name: 'minecraft:air', properties: {} },
+        entityId: bestEntity.id,
+        entityKind: bestEntity.kind,
+      };
+    }
+
+    return blockHit;
   }
 
   private onPointerDown = (e: PointerEvent) => {
@@ -1153,33 +1257,60 @@ export class ViewportController {
     const gl = this.gl;
     const view = this.getViewMatrix();
     const outlineTarget = this.highlightPos ?? this.hoverPos;
-    const drawOverlay = () => {
-      if (this.showGrid) {
-        this.renderer.drawGrid(view);
-      }
-      if (outlineTarget) {
-        this.renderer.drawOutline(view, outlineTarget);
-      }
-    };
 
     if (this.shaderRenderer) {
       const eyeVec = this.cameraMode === 'orbit' ? this.getOrbitEye() : this.flyPos;
       const timeSec = (performance.now() - this.startMs) * 0.001;
-      const usedShader = this.shaderRenderer.renderFrame(
-        view,
-        this.getProjMatrix(),
-        [eyeVec[0], eyeVec[1], eyeVec[2]],
-        this.shaderSettings,
-        timeSec,
-        drawOverlay
-      );
-      if (usedShader) return;
+
+      if (this.shaderRenderer instanceof WebGL2VoxelRenderer) {
+        let selBox: { min: Vec3; max: Vec3 } | null = null;
+        if (this.selectedEntityId) {
+          const ent = this.simEntities.find((e) => e.id === this.selectedEntityId && !e.removed);
+          if (ent) {
+            const hw = ent.mob ? ent.mob.width * 0.55 : ent.kind === 'minecart' ? 0.56 : 0.24;
+            const h = ent.mob ? ent.mob.height : ent.kind === 'minecart' ? 0.7 : 0.42;
+            selBox = {
+              min: [ent.x - hw, ent.y, ent.z - hw],
+              max: [ent.x + hw, ent.y + h, ent.z + hw],
+            };
+          }
+        }
+        this.shaderRenderer.setNativeOverlayState(
+          this.showGrid,
+          this.highlightPos,
+          this.hoverPos,
+          selBox
+        );
+        const used2 = this.shaderRenderer.renderFrame(
+          view,
+          this.getProjMatrix(),
+          [eyeVec[0], eyeVec[1], eyeVec[2]],
+          this.shaderSettings,
+          timeSec
+        );
+        if (used2) return;
+      } else {
+        const drawOverlay = () => {
+          if (this.showGrid) this.renderer.drawGrid(view);
+          if (outlineTarget) this.renderer.drawOutline(view, outlineTarget);
+        };
+        const usedShader = this.shaderRenderer.renderFrame(
+          view,
+          this.getProjMatrix(),
+          [eyeVec[0], eyeVec[1], eyeVec[2]],
+          this.shaderSettings,
+          timeSec,
+          drawOverlay
+        );
+        if (usedShader) return;
+      }
     }
 
     gl.clearColor(0.055, 0.075, 0.115, 1.0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     this.renderer.drawStructure(view);
-    drawOverlay();
+    if (this.showGrid) this.renderer.drawGrid(view);
+    if (outlineTarget) this.renderer.drawOutline(view, outlineTarget);
   }
 
   dispose(): void {

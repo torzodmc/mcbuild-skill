@@ -49,7 +49,9 @@ void main() {
   }
   vec2 uvMin = vUvLimit.xy + vec2(0.5) * uPixelSize;
   vec2 uvMax = vUvLimit.zw - vec2(0.5) * uPixelSize;
-  vec2 uv = (vTiled > 0.5) ? mix(uvMin, uvMax, fract(vUv)) : clamp(vUv, uvMin, uvMax);
+  vec2 uv = (vTiled > 0.5)
+    ? clamp(mix(vUvLimit.xy, vUvLimit.zw, fract(vUv)), uvMin, uvMax)
+    : clamp(vUv, uvMin, uvMax);
   if (texture(uAtlas, uv).a < 0.45) discard;
 }
 `;
@@ -190,6 +192,9 @@ out float vMaterial;
 out vec3 vBlockLight;
 out float vSkyLight;
 out float vAo;
+out float vEmissiveBoost;
+out float vAnimFrames;
+out float vMatFlags;
 out vec4 vLightPos0;
 out vec4 vLightPos1;
 
@@ -206,6 +211,9 @@ void main() {
   vBlockLight = aLightSky.rgb;
   vSkyLight = aLightSky.a;
   vAo = aAoMisc.r;
+  vEmissiveBoost = aAoMisc.g;
+  vAnimFrames = floor(aAoMisc.b * 255.0 + 0.5);
+  vMatFlags = floor(aAoMisc.a * 255.0 + 0.5);
   vLightPos0 = mLightVP0 * wp;
   vLightPos1 = mLightVP1 * wp;
 }
@@ -225,6 +233,9 @@ in float vMaterial;
 in vec3 vBlockLight;
 in float vSkyLight;
 in float vAo;
+in float vEmissiveBoost;
+in float vAnimFrames;
+in float vMatFlags;
 in vec4 vLightPos0;
 in vec4 vLightPos1;
 
@@ -315,7 +326,7 @@ float sampleShadowCsm(vec3 n, vec3 sunDir) {
   return mix(1.0 - uShadowStrength, 1.0, vis);
 }
 
-// Procedural PBR micro-bump normal derived directly from the vanilla 16x16 texture atlas!
+// Procedural PBR micro-bump normal derived via exact screen-space cotangent frame (dFdx/dFdy)!
 vec3 computeAtlasMicroNormal(vec3 n, vec2 uv, vec2 uvMin, vec2 uvMax, float strength) {
   if (uPbrDetail < 0.5 || strength <= 0.001) return n;
   vec2 stepU = vec2(uPixelSize, 0.0);
@@ -328,16 +339,32 @@ vec3 computeAtlasMicroNormal(vec3 n, vec2 uv, vec2 uvMin, vec2 uvMax, float stre
   float dx = (hL - hR) * strength;
   float dy = (hD - hU) * strength;
 
-  vec3 up = abs(n.y) > 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
-  vec3 T = normalize(cross(up, n));
-  vec3 B = cross(n, T);
-  return normalize(n + T * dx + B * dy);
+  vec3 dp1 = dFdx(vWorldPos);
+  vec3 dp2 = dFdy(vWorldPos);
+  vec2 duv1 = dFdx(vUv);
+  vec2 duv2 = dFdy(vUv);
+  vec3 dp2perp = cross(dp2, n);
+  vec3 dp1perp = cross(n, dp1);
+  vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;
+  vec3 B = dp2perp * duv1.y + dp1perp * duv2.y;
+  float invMax = inversesqrt(max(dot(T, T), dot(B, B)) + 1e-8);
+  return normalize(n + (T * dx + B * dy) * invMax);
 }
 
 void main() {
-  vec2 uvMin = vUvLimit.xy + vec2(0.5) * uPixelSize;
-  vec2 uvMax = vUvLimit.zw - vec2(0.5) * uPixelSize;
-  vec2 uv = (vTiled > 0.5) ? mix(uvMin, uvMax, fract(vUv)) : clamp(vUv, uvMin, uvMax);
+  // Exact 16-pixel texel spacing on greedy quads + live vertical sprite-strip GPU animation!
+  float frames = max(1.0, vAnimFrames);
+  float frameSpan = vUvLimit.w - vUvLimit.y;
+  float frameIdx = (frames > 1.5) ? floor(mod(uTime * 10.0, frames)) : 0.0;
+  float animOffV = frameIdx * frameSpan;
+
+  vec2 limMin = vec2(vUvLimit.x, vUvLimit.y + animOffV);
+  vec2 limMax = vec2(vUvLimit.z, vUvLimit.w + animOffV);
+  vec2 uvMin = limMin + vec2(0.5) * uPixelSize;
+  vec2 uvMax = limMax - vec2(0.5) * uPixelSize;
+  vec2 uv = (vTiled > 0.5)
+    ? clamp(mix(limMin, limMax, fract(vUv)), uvMin, uvMax)
+    : clamp(vec2(vUv.x, vUv.y + animOffV), uvMin, uvMax);
 
   vec4 texColor = texture(uAtlas, uv);
   if (texColor.a < 0.05) discard;
@@ -352,6 +379,10 @@ void main() {
   bool isFoliage = vMaterial > 2.5 && vMaterial < 3.5;
   bool isGlass = vMaterial > 3.5 && vMaterial < 4.5;
   bool isMetallic = vMaterial > 4.5;
+  int flagsInt = int(vMatFlags + 0.5);
+  bool noShade = (flagsInt & 1) != 0;
+  bool isRedstoneGlow = (flagsInt & 2) != 0;
+  bool isBubbleCol = (flagsInt & 4) != 0;
 
   float alpha = texColor.a;
   vec3 outColor;
@@ -370,21 +401,26 @@ void main() {
     vec3 halfVec = normalize(sunDir + viewDir);
     float spec = pow(max(dot(wn, halfVec), 0.0), 96.0) * 1.45 * shadow;
     vec3 deepWater = mix(albedo * 0.52, uWaterTint, 0.65);
+    if (isBubbleCol) {
+      float foam = 0.5 + 0.5 * sin(vWorldPos.y * 9.0 - uTime * 8.0 + p.x * 4.0);
+      deepWater = mix(deepWater, vec3(0.45, 0.85, 1.0), foam * 0.32);
+    }
     vec3 waterBase = deepWater * (
       uAmbientSky * uAmbientIntensity * (0.45 + 0.55 * vSkyLight)
       + uSunColor * uSunIntensity * ndl * shadow * 0.55
       + vBlockLight * uBlockLightBoost
     );
     outColor = mix(waterBase, skyRefl, clamp(fresnel * 0.78 + 0.14, 0.0, 0.88)) + uSunColor * spec;
-    alpha = clamp(max(alpha, 0.64 + fresnel * 0.24), 0.0, 0.94);
+    alpha = clamp(max(alpha, 0.60 + fresnel * 0.24), 0.0, 0.90);
   } else if (isEmissive) {
     float pulse = 0.96 + 0.04 * sin(uTime * 3.0 + dot(vWorldPos, vec3(1.7, 2.3, 1.1)));
+    float emitScale = mix(0.65, uEmissiveBoost, clamp(vEmissiveBoost > 0.01 ? vEmissiveBoost : 1.0, 0.0, 1.0));
     vec3 emitTint = mix(vec3(1.0), max(vBlockLight, vec3(0.45)), 0.35);
-    outColor = albedo * emitTint * uEmissiveBoost * pulse;
+    outColor = albedo * emitTint * emitScale * pulse;
   } else {
     float distToCam = length(uCameraPos - vWorldPos);
     float bumpFade = 1.0 - smoothstep(28.0, 75.0, distToCam);
-    float bumpStrength = (isFoliage || isGlass) ? 0.0 : (isMetallic ? 0.38 : 0.52) * bumpFade;
+    float bumpStrength = (isFoliage || isGlass || noShade) ? 0.0 : (isMetallic ? 0.38 : 0.52) * bumpFade;
     vec3 microN = computeAtlasMicroNormal(n, uv, uvMin, uvMax, bumpStrength);
 
     float rawNdl = dot(microN, sunDir);
@@ -400,17 +436,24 @@ void main() {
     }
 
     float hemi = microN.y * 0.5 + 0.5;
-    float faceShape = 0.92 + abs(n.z) * 0.05 + n.y * 0.06;
+    float faceShape = noShade ? 1.0 : (0.92 + abs(n.z) * 0.05 + n.y * 0.06);
     vec3 ambient = mix(uAmbientGround, uAmbientSky, hemi) * uAmbientIntensity * (0.28 + 0.72 * vSkyLight) * faceShape;
 
     vec3 blockCurve = vBlockLight * vBlockLight * 0.35 + vBlockLight * 0.78;
     vec3 blockGlow = blockCurve * uBlockLightBoost;
 
-    float ao = mix(1.0, vAo, isGlass ? 0.25 : 0.92);
-    // Soft irradiance knee keeps bright white blocks (calcite/quartz/snow) crisp & never blinding!
+    float ao = mix(1.0, vAo, isGlass || noShade ? 0.15 : 0.92);
     vec3 lit = (ambient + direct) * ao + blockGlow * (0.72 + 0.28 * ao);
     lit = lit / (vec3(1.0) + max(lit - vec3(0.92), vec3(0.0)) * 0.65);
     outColor = albedo * min(lit, vec3(1.16));
+
+    // Crisp crimson self-illumination for powered redstone dust, repeaters, comparators, observers, & powered rails!
+    if (isRedstoneGlow && vEmissiveBoost > 0.02) {
+      float redness = clamp((texColor.r * vTintColor.r) - max(texColor.g * vTintColor.g, texColor.b * vTintColor.b) * 0.75, 0.0, 1.0);
+      float mask = noShade ? 1.0 : smoothstep(0.12, 0.45, redness);
+      vec3 redEmit = mix(albedo, vec3(1.0, 0.09, 0.05), 0.55) * (0.65 + vEmissiveBoost * 1.45) * mask;
+      outColor = max(outColor, redEmit);
+    }
 
     // Tactile PBR specular & sky Fresnel sheen on metallic/polished/glass surfaces
     if (uPbrDetail > 0.5 && (isMetallic || isGlass)) {
@@ -480,7 +523,9 @@ out vec4 fragColor;
 void main() {
   vec2 uvMin = vUvLimit.xy + vec2(0.5) * uPixelSize;
   vec2 uvMax = vUvLimit.zw - vec2(0.5) * uPixelSize;
-  vec2 uv = (vTiled > 0.5) ? mix(uvMin, uvMax, fract(vUv)) : clamp(vUv, uvMin, uvMax);
+  vec2 uv = (vTiled > 0.5)
+    ? clamp(mix(vUvLimit.xy, vUvLimit.zw, fract(vUv)), uvMin, uvMax)
+    : clamp(vUv, uvMin, uvMax);
   vec4 texColor = texture(uAtlas, uv);
   if (texColor.a < 0.01) discard;
   fragColor = vec4(texColor.rgb * vTintColor * vLighting, texColor.a);
@@ -529,9 +574,18 @@ void main() {
   }
 
   vec3 pos = viewPosFromDepth(vUv, d);
-  vec3 posR = viewPosFromDepth(vUv + vec2(uTexelSize.x, 0.0), texture(uDepthTex, vUv + vec2(uTexelSize.x, 0.0)).r);
-  vec3 posU = viewPosFromDepth(vUv + vec2(0.0, uTexelSize.y), texture(uDepthTex, vUv + vec2(0.0, uTexelSize.y)).r);
-  vec3 normal = normalize(cross(posR - pos, posU - pos));
+  // Dual-sided finite-difference normal eliminates dark silhouette halos against sky!
+  float dR = texture(uDepthTex, vUv + vec2(uTexelSize.x, 0.0)).r;
+  float dL = texture(uDepthTex, vUv - vec2(uTexelSize.x, 0.0)).r;
+  float dU = texture(uDepthTex, vUv + vec2(0.0, uTexelSize.y)).r;
+  float dD = texture(uDepthTex, vUv - vec2(0.0, uTexelSize.y)).r;
+  vec3 posR = viewPosFromDepth(vUv + vec2(uTexelSize.x, 0.0), dR);
+  vec3 posL = viewPosFromDepth(vUv - vec2(uTexelSize.x, 0.0), dL);
+  vec3 posU = viewPosFromDepth(vUv + vec2(0.0, uTexelSize.y), dU);
+  vec3 posD = viewPosFromDepth(vUv - vec2(0.0, uTexelSize.y), dD);
+  vec3 dX = abs(posR.z - pos.z) < abs(pos.z - posL.z) ? (posR - pos) : (pos - posL);
+  vec3 dY = abs(posU.z - pos.z) < abs(pos.z - posD.z) ? (posU - pos) : (pos - posD);
+  vec3 normal = normalize(cross(dX, dY));
 
   // Scale radius mildly with distance so both cozy interiors and large halls get crisp contact shadows
   float radius = clamp(-pos.z * 0.045, 0.35, 1.35);
@@ -580,9 +634,15 @@ precision highp float;
 in vec2 vUv;
 uniform sampler2D uAoTex;
 uniform sampler2D uDepthTex;
+uniform mat4 mInvProj;
 uniform vec2 uDir;
 
 out vec4 fragColor;
+
+float linearZ(vec2 uv, float depth) {
+  vec4 p = mInvProj * vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+  return abs(p.z / max(abs(p.w), 0.0001));
+}
 
 void main() {
   float centerD = texture(uDepthTex, vUv).r;
@@ -590,13 +650,16 @@ void main() {
     fragColor = vec4(1.0);
     return;
   }
+  float centerZ = linearZ(vUv, centerD);
   float sum = texture(uAoTex, vUv).r * 0.30;
   float wSum = 0.30;
   for (int i = -2; i <= 2; i++) {
     if (i == 0) continue;
     vec2 uv = vUv + uDir * float(i);
     float d = texture(uDepthTex, uv).r;
-    float w = exp(-abs(d - centerD) * 420.0) * (abs(i) == 1 ? 0.22 : 0.13);
+    if (d >= 0.9995) continue;
+    float z = linearZ(uv, d);
+    float w = exp(-abs(z - centerZ) * 2.4) * (abs(i) == 1 ? 0.22 : 0.13);
     sum += texture(uAoTex, uv).r * w;
     wSum += w;
   }

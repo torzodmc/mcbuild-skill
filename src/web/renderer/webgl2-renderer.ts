@@ -1,19 +1,25 @@
 import type { Resources } from 'deepslate';
 import { mat4, vec3, vec4 } from 'gl-matrix';
+import type { SimEntity, SimParticle } from '../../core/sim/sim-types.ts';
 import type { Vec3, VoxelVolume } from '../../core/types.ts';
 import type { MeshBuildProgress, StreamingMeshJob } from './fast-chunk-mesher.ts';
 import {
   disposeWebGL2ChunkBucket,
+  packChunkKey,
   startWebGL2GreedyMesh,
+  unpackChunkKey,
+  type GreedyMesherContext,
   type GreedyMeshStats,
   type WebGL2ChunkBucket,
 } from './greedy-chunk-mesher.ts';
+import type { ExtendedResources } from './mcmeta-loader.ts';
+import { WebGL2EntityAndLineRenderer, type EntityDrawUniforms } from './entity-renderer.ts';
 import {
   SHADER_PRESETS,
   computeSunDirection,
   type ShaderSettings,
 } from './shader-presets.ts';
-import { buildVoxelLightingSampler } from './voxel-lighting.ts';
+import { buildVoxelLightingSampler, type VoxelLightingSampler } from './voxel-lighting.ts';
 import {
   BLOOM_BRIGHT2_FS,
   BLUR2_FS,
@@ -345,9 +351,31 @@ export class WebGL2VoxelRenderer {
 
   private readonly supportsFloatHdr: boolean;
   private readonly maxMsaaSamples: number;
+  private readonly entityRenderer: WebGL2EntityAndLineRenderer;
 
+  private readonly chunkMap = new Map<
+    number,
+    { opaque?: WebGL2ChunkBucket; transparent?: WebGL2ChunkBucket }
+  >();
   private opaqueBuckets: WebGL2ChunkBucket[] = [];
   private transparentBuckets: WebGL2ChunkBucket[] = [];
+  private flatListsDirty = true;
+  private mesherCtx: GreedyMesherContext | null = null;
+  private activeSampler: VoxelLightingSampler | null = null;
+  private currentVolumeSize: Vec3 | null = null;
+
+  private simEntities: ReadonlyArray<SimEntity> = [];
+  private simParticles: ReadonlyArray<SimParticle> = [];
+  private simFrameAlpha = 1.0;
+  private lastCsm1UpdateMs = 0;
+
+  private nativeOverlay: {
+    showGrid: boolean;
+    highlightPos: Vec3 | null;
+    hoverPos: Vec3 | null;
+    selectedEntityBox: { min: Vec3; max: Vec3 } | null;
+  } = { showGrid: false, highlightPos: null, hoverPos: null, selectedEntityBox: null };
+
   private activeMeshJob: StreamingMeshJob | null = null;
   private totalQuads = 0;
   private lastStats: GreedyMeshStats = {
@@ -471,6 +499,12 @@ export class WebGL2VoxelRenderer {
         this.compositeProg
     );
 
+    this.entityRenderer = new WebGL2EntityAndLineRenderer(
+      gl,
+      resources as ExtendedResources,
+      this.atlasTexture
+    );
+
     const caps = ['WebGL 2', 'Greedy'];
     if (this.maxMsaaSamples >= 2) caps.push(`${this.maxMsaaSamples}x MSAA`);
     if (this.supportsFloatHdr) caps.push('HDR16F');
@@ -498,6 +532,8 @@ export class WebGL2VoxelRenderer {
     this.activeMeshJob?.cancel();
     this.activeMeshJob = null;
     this.clearBuckets();
+    this.mesherCtx = null;
+    this.currentVolumeSize = [...volume.size];
 
     const maybeBounds = (
       volume as VoxelVolume & { getNonAirBounds?: () => { min: Vec3; max: Vec3 } | null }
@@ -538,6 +574,7 @@ export class WebGL2VoxelRenderer {
     });
 
     const sampler = buildVoxelLightingSampler(volume, { minY, maxY, visibleBox });
+    this.activeSampler = sampler;
 
     this.activeMeshJob = startWebGL2GreedyMesh({
       gl: this.gl,
@@ -547,12 +584,12 @@ export class WebGL2VoxelRenderer {
       minY,
       maxY,
       visibleBox,
+      onContextReady: (ctx) => {
+        this.mesherCtx = ctx;
+      },
       onBucketsBatch: (newBuckets, hasWater, isFinal, stats) => {
         for (let i = 0; i < newBuckets.length; i++) {
-          const b = newBuckets[i];
-          this.totalQuads += b.quadCount;
-          if (b.transparent) this.transparentBuckets.push(b);
-          else this.opaqueBuckets.push(b);
+          this.insertChunkBucket(newBuckets[i]);
         }
         this.lastStats = stats;
         if (hasWater) this.hasWater = true;
@@ -567,12 +604,142 @@ export class WebGL2VoxelRenderer {
     });
   }
 
+  private insertChunkBucket(b: WebGL2ChunkBucket): void {
+    let slot = this.chunkMap.get(b.chunkKey);
+    if (!slot) {
+      slot = {};
+      this.chunkMap.set(b.chunkKey, slot);
+    }
+    if (b.transparent) {
+      if (slot.transparent) {
+        this.totalQuads -= slot.transparent.quadCount;
+        disposeWebGL2ChunkBucket(this.gl, slot.transparent);
+      }
+      slot.transparent = b;
+    } else {
+      if (slot.opaque) {
+        this.totalQuads -= slot.opaque.quadCount;
+        disposeWebGL2ChunkBucket(this.gl, slot.opaque);
+      }
+      slot.opaque = b;
+    }
+    this.totalQuads += b.quadCount;
+    this.flatListsDirty = true;
+  }
+
+  private syncFlatBucketLists(): void {
+    if (!this.flatListsDirty) return;
+    this.opaqueBuckets = [];
+    this.transparentBuckets = [];
+    for (const slot of this.chunkMap.values()) {
+      if (slot.opaque) this.opaqueBuckets.push(slot.opaque);
+      if (slot.transparent) this.transparentBuckets.push(slot.transparent);
+    }
+    this.flatListsDirty = false;
+  }
+
+  /**
+   * Sub-millisecond live simulation voxel update: patches lighting if needed and
+   * remeshes ONLY the 1..8 dirty 16x16x16 chunks (+ boundary neighbors)!
+   */
+  updateDirtyVoxels(
+    dirtyVoxels: ReadonlyArray<Vec3>,
+    opts?: { geometryChanged?: boolean; lightChanged?: boolean }
+  ): void {
+    if (!this.mesherCtx || !this.currentVolumeSize || dirtyVoxels.length === 0) return;
+    const [sx, sy, sz] = this.currentVolumeSize;
+    const maxCx = (sx - 1) >> 4;
+    const maxCy = (sy - 1) >> 4;
+    const maxCz = (sz - 1) >> 4;
+
+    const dirtyChunks = new Set<number>();
+    const addChunk = (cx: number, cy: number, cz: number) => {
+      if (cx < 0 || cx > maxCx || cy < 0 || cy > maxCy || cz < 0 || cz > maxCz) return;
+      dirtyChunks.add(packChunkKey(cx, cy, cz));
+    };
+
+    for (let i = 0; i < dirtyVoxels.length; i++) {
+      const [x, y, z] = dirtyVoxels[i];
+      const cx = x >> 4;
+      const cy = y >> 4;
+      const cz = z >> 4;
+      addChunk(cx, cy, cz);
+      const lx = x & 15;
+      const ly = y & 15;
+      const lz = z & 15;
+      if (lx === 0) addChunk(cx - 1, cy, cz);
+      if (lx === 15) addChunk(cx + 1, cy, cz);
+      if (ly === 0) addChunk(cx, cy - 1, cz);
+      if (ly === 15) addChunk(cx, cy + 1, cz);
+      if (lz === 0) addChunk(cx, cy, cz - 1);
+      if (lz === 15) addChunk(cx, cy, cz + 1);
+    }
+
+    if (opts?.lightChanged && this.activeSampler?.patchVoxels) {
+      const litChunks = this.activeSampler.patchVoxels(dirtyVoxels);
+      for (const ck of litChunks) dirtyChunks.add(ck);
+    }
+
+    for (const ck of dirtyChunks) {
+      const [cx, cy, cz] = unpackChunkKey(ck);
+      const prev = this.chunkMap.get(ck);
+      if (prev) {
+        if (prev.opaque) {
+          this.totalQuads -= prev.opaque.quadCount;
+          disposeWebGL2ChunkBucket(this.gl, prev.opaque);
+        }
+        if (prev.transparent) {
+          this.totalQuads -= prev.transparent.quadCount;
+          disposeWebGL2ChunkBucket(this.gl, prev.transparent);
+        }
+        this.chunkMap.delete(ck);
+        this.flatListsDirty = true;
+      }
+      const rebuilt = this.mesherCtx.remeshSingleChunk(cx, cy, cz);
+      for (let i = 0; i < rebuilt.length; i++) {
+        this.insertChunkBucket(rebuilt[i]);
+      }
+    }
+
+    if (this.mesherCtx.foundWater) this.hasWater = true;
+
+    // Smart shadow invalidation: NEVER waste shadow passes on wire power / redstone state changes!
+    if (opts?.geometryChanged) {
+      this.shadowDirty0 = true;
+      const now = performance.now();
+      if (now - this.lastCsm1UpdateMs > 240) {
+        this.shadowDirty1 = true;
+        this.lastCsm1UpdateMs = now;
+      }
+    }
+  }
+
+  setSimulationRenderState(
+    entities: ReadonlyArray<SimEntity>,
+    particles: ReadonlyArray<SimParticle>,
+    frameAlpha: number
+  ): void {
+    this.simEntities = entities;
+    this.simParticles = particles;
+    this.simFrameAlpha = frameAlpha;
+  }
+
+  setNativeOverlayState(
+    showGrid: boolean,
+    highlightPos: Vec3 | null,
+    hoverPos: Vec3 | null,
+    selectedEntityBox: { min: Vec3; max: Vec3 } | null
+  ): void {
+    this.nativeOverlay = { showGrid, highlightPos, hoverPos, selectedEntityBox };
+  }
+
   markShadowDirty(): void {
     this.shadowDirty0 = true;
     this.shadowDirty1 = true;
   }
 
   needsContinuousAnimation(settings: ShaderSettings): boolean {
+    if (this.simEntities.length > 0 || this.simParticles.length > 0) return true;
     const preset = SHADER_PRESETS[settings.preset];
     if (preset.isFlat) return false;
     return (
@@ -583,6 +750,7 @@ export class WebGL2VoxelRenderer {
   }
 
   getIdleAnimationIntervalMs(): number {
+    if (this.simEntities.length > 0 || this.simParticles.length > 0) return 16;
     if (this.totalQuads > 180_000) return 120;
     if (this.totalQuads > 60_000) return 65;
     return 33;
@@ -590,14 +758,14 @@ export class WebGL2VoxelRenderer {
 
   private clearBuckets(): void {
     const gl = this.gl;
-    for (let i = 0; i < this.opaqueBuckets.length; i++) {
-      disposeWebGL2ChunkBucket(gl, this.opaqueBuckets[i]);
+    for (const slot of this.chunkMap.values()) {
+      if (slot.opaque) disposeWebGL2ChunkBucket(gl, slot.opaque);
+      if (slot.transparent) disposeWebGL2ChunkBucket(gl, slot.transparent);
     }
-    for (let i = 0; i < this.transparentBuckets.length; i++) {
-      disposeWebGL2ChunkBucket(gl, this.transparentBuckets[i]);
-    }
+    this.chunkMap.clear();
     this.opaqueBuckets = [];
     this.transparentBuckets = [];
+    this.flatListsDirty = false;
     this.totalQuads = 0;
     this.hasWater = false;
   }
@@ -690,7 +858,8 @@ export class WebGL2VoxelRenderer {
     cy: number,
     cz: number,
     radius: number,
-    sunDir: [number, number, number]
+    sunDir: [number, number, number],
+    shadowMapSize = 1024
   ): void {
     const eye = vec3.fromValues(
       cx + sunDir[0] * radius * 2.3,
@@ -701,6 +870,16 @@ export class WebGL2VoxelRenderer {
     const lv = mat4.lookAt(mat4.create(), eye, [cx, cy, cz], up);
     const lp = mat4.ortho(mat4.create(), -radius, radius, -radius, radius, 0.5, radius * 5.0);
     mat4.multiply(out, lp, lv);
+
+    // Light-space texel snapping eliminates shadow shimmering during Walk/Fly movement!
+    const origin = vec4.transformMat4(vec4.create(), [0, 0, 0, 1], out);
+    const halfSize = Math.max(1, shadowMapSize) * 0.5;
+    const sx = origin[0] * halfSize;
+    const sy = origin[1] * halfSize;
+    const snapX = (Math.round(sx) - sx) / halfSize;
+    const snapY = (Math.round(sy) - sy) / halfSize;
+    out[12] += snapX;
+    out[13] += snapY;
   }
 
   private renderShadowCascade(
@@ -797,9 +976,16 @@ export class WebGL2VoxelRenderer {
     gl.enable(gl.CULL_FACE);
   }
 
-  private renderFlat(viewMatrix: mat4, projMatrix: mat4, drawOverlay?: () => void): void {
+  private renderFlat(
+    viewMatrix: mat4,
+    projMatrix: mat4,
+    cameraPos: [number, number, number],
+    timeSec: number,
+    drawOverlay?: () => void
+  ): void {
     if (!this.flatProg || !this.atlasTexture) return;
     const gl = this.gl;
+    this.syncFlatBucketLists();
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, this.viewportW, this.viewportH);
@@ -808,8 +994,7 @@ export class WebGL2VoxelRenderer {
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
     gl.depthMask(true);
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.disable(gl.BLEND);
     gl.enable(gl.CULL_FACE);
     gl.cullFace(gl.BACK);
 
@@ -824,19 +1009,99 @@ export class WebGL2VoxelRenderer {
     gl.bindTexture(gl.TEXTURE_2D, this.atlasTexture);
     gl.uniform1i(gl.getUniformLocation(this.flatProg, 'uAtlas'), 0);
 
-    const drawList = (list: WebGL2ChunkBucket[]) => {
-      for (let i = 0; i < list.length; i++) {
-        const b = list[i];
-        if (b.quadCount === 0 || !isBoxInFrustum(this.frustumPlanes, b)) continue;
-        gl.bindVertexArray(b.vao);
-        gl.drawElements(gl.TRIANGLES, b.quadCount * 6, gl.UNSIGNED_INT, 0);
-      }
-    };
-    drawList(this.opaqueBuckets);
-    drawList(this.transparentBuckets);
+    for (let i = 0; i < this.opaqueBuckets.length; i++) {
+      const b = this.opaqueBuckets[i];
+      if (b.quadCount === 0 || !isBoxInFrustum(this.frustumPlanes, b)) continue;
+      gl.bindVertexArray(b.vao);
+      gl.drawElements(gl.TRIANGLES, b.quadCount * 6, gl.UNSIGNED_INT, 0);
+    }
     gl.bindVertexArray(null);
 
+    const flatEntUniforms: EntityDrawUniforms = {
+      viewMatrix,
+      projMatrix,
+      cameraPos,
+      sunDir: [0.4, 0.8, 0.3],
+      sunColor: [1, 1, 1],
+      sunIntensity: 1,
+      ambientSky: [1, 1, 1],
+      ambientGround: [0.8, 0.8, 0.8],
+      ambientIntensity: 1,
+      blockLightBoost: 1,
+      fogColor: [0, 0, 0],
+      fogStart: 1000,
+      fogEnd: 2000,
+      fogEnabled: false,
+      isFlat: true,
+      hdrScale: 1,
+      timeSec,
+    };
+
+    const hasDyn = this.simEntities.length > 0 || this.simParticles.length > 0;
+    if (hasDyn) {
+      this.entityRenderer.prepareEntities(
+        this.simEntities,
+        this.simParticles,
+        this.activeSampler,
+        viewMatrix,
+        timeSec,
+        this.simFrameAlpha
+      );
+      this.entityRenderer.drawOpaqueEntities(flatEntUniforms);
+    }
+
+    gl.useProgram(this.flatProg);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.atlasTexture);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false);
+    gl.disable(gl.CULL_FACE);
+    const visTrans = this.getSortedVisibleTransparentBuckets(cameraPos);
+    for (let i = 0; i < visTrans.length; i++) {
+      gl.bindVertexArray(visTrans[i].vao);
+      gl.drawElements(gl.TRIANGLES, visTrans[i].quadCount * 6, gl.UNSIGNED_INT, 0);
+    }
+    gl.bindVertexArray(null);
+    gl.depthMask(true);
+    gl.enable(gl.CULL_FACE);
+
+    if (hasDyn) {
+      this.entityRenderer.drawTransparentParticles(flatEntUniforms);
+    }
+
+    this.entityRenderer.drawNativeOverlays(
+      viewMatrix,
+      projMatrix,
+      this.currentVolumeSize,
+      this.nativeOverlay.showGrid,
+      this.nativeOverlay.highlightPos,
+      this.nativeOverlay.hoverPos,
+      this.nativeOverlay.selectedEntityBox
+    );
     drawOverlay?.();
+  }
+
+  private getSortedVisibleTransparentBuckets(cameraPos: [number, number, number]): WebGL2ChunkBucket[] {
+    const out: WebGL2ChunkBucket[] = [];
+    for (let i = 0; i < this.transparentBuckets.length; i++) {
+      const b = this.transparentBuckets[i];
+      if (b.quadCount === 0 || !isBoxInFrustum(this.frustumPlanes, b)) continue;
+      out.push(b);
+    }
+    if (out.length > 1) {
+      const [cx, cy, cz] = cameraPos;
+      out.sort((a, b) => {
+        const ax = (a.minX + a.maxX) * 0.5 - cx;
+        const ay = (a.minY + a.maxY) * 0.5 - cy;
+        const az = (a.minZ + a.maxZ) * 0.5 - cz;
+        const bx = (b.minX + b.maxX) * 0.5 - cx;
+        const by = (b.minY + b.maxY) * 0.5 - cy;
+        const bz = (b.minZ + b.maxZ) * 0.5 - cz;
+        return bx * bx + by * by + bz * bz - (ax * ax + ay * ay + az * az);
+      });
+    }
+    return out;
   }
 
   renderFrame(
@@ -848,9 +1113,10 @@ export class WebGL2VoxelRenderer {
     drawOverlay?: () => void
   ): boolean {
     if (!this.isAvailable || !this.voxelProg || !this.atlasTexture) return false;
+    this.syncFlatBucketLists();
     const preset = SHADER_PRESETS[settings.preset];
     if (preset.isFlat) {
-      this.renderFlat(viewMatrix, projMatrix, drawOverlay);
+      this.renderFlat(viewMatrix, projMatrix, cameraPos, timeSec, drawOverlay);
       return true;
     }
 
@@ -883,16 +1149,15 @@ export class WebGL2VoxelRenderer {
     const useNearCascade = Boolean(this.shadowCsm0 && fullRadius > 42);
 
     if (!this.activeMeshJob && this.shadowCsm1 && this.shadowDirty1) {
-      this.computeLightMatrix(this.lightVP1, fullCx, fullCy, fullCz, fullRadius, sunDir);
+      this.computeLightMatrix(this.lightVP1, fullCx, fullCy, fullCz, fullRadius, sunDir, this.shadowCsm1.size);
       this.renderShadowCascade(this.shadowCsm1, this.lightVP1);
       this.shadowDirty1 = false;
     } else if (!this.shadowCsm1 && this.shadowDirty1) {
-      this.computeLightMatrix(this.lightVP1, fullCx, fullCy, fullCz, fullRadius, sunDir);
+      this.computeLightMatrix(this.lightVP1, fullCx, fullCy, fullCz, fullRadius, sunDir, 1024);
       this.shadowDirty1 = false;
     }
 
     if (!this.activeMeshJob && useNearCascade && this.shadowCsm0) {
-      // Snap focus cleanly near camera in Walk/Fly or near build center in close orbit
       const fx = Math.max(this.boundsMin[0], Math.min(this.boundsMax[0], cameraPos[0]));
       const fy = Math.max(this.boundsMin[1], Math.min(this.boundsMax[1], cameraPos[1]));
       const fz = Math.max(this.boundsMin[2], Math.min(this.boundsMax[2], cameraPos[2]));
@@ -904,7 +1169,7 @@ export class WebGL2VoxelRenderer {
       if (this.shadowDirty0 || moved > 7) {
         const nearR = 34;
         this.lastCsm0Focus = [fx, fy, fz];
-        this.computeLightMatrix(this.lightVP0, fx, fy, fz, nearR, sunDir);
+        this.computeLightMatrix(this.lightVP0, fx, fy, fz, nearR, sunDir, this.shadowCsm0.size);
         this.renderShadowCascade(this.shadowCsm0, this.lightVP0, {
           minX: fx - nearR * 1.4,
           minY: fy - nearR * 1.4,
@@ -1025,17 +1290,98 @@ export class WebGL2VoxelRenderer {
     );
     gl.uniform1i(gl.getUniformLocation(this.voxelProg, 'uShadowMap1'), 2);
 
-    const drawList = (list: WebGL2ChunkBucket[]) => {
-      for (let i = 0; i < list.length; i++) {
-        const b = list[i];
-        if (b.quadCount === 0 || !isBoxInFrustum(this.frustumPlanes, b)) continue;
-        gl.bindVertexArray(b.vao);
-        gl.drawElements(gl.TRIANGLES, b.quadCount * 6, gl.UNSIGNED_INT, 0);
-      }
-    };
-    drawList(this.opaqueBuckets);
-    drawList(this.transparentBuckets);
+    // 4a. Draw OPAQUE voxels (BLEND disabled, depthMask true)
+    gl.disable(gl.BLEND);
+    gl.depthMask(true);
+    gl.enable(gl.CULL_FACE);
+    gl.cullFace(gl.BACK);
+    for (let i = 0; i < this.opaqueBuckets.length; i++) {
+      const b = this.opaqueBuckets[i];
+      if (b.quadCount === 0 || !isBoxInFrustum(this.frustumPlanes, b)) continue;
+      gl.bindVertexArray(b.vao);
+      gl.drawElements(gl.TRIANGLES, b.quadCount * 6, gl.UNSIGNED_INT, 0);
+    }
     gl.bindVertexArray(null);
+
+    // 4b. Draw OPAQUE 3D Entities (mobs, minecarts, moving pistons, dropped items) BEFORE glass & water!
+    const hasDyn = this.simEntities.length > 0 || this.simParticles.length > 0;
+    const entUniforms: EntityDrawUniforms = {
+      viewMatrix,
+      projMatrix,
+      cameraPos,
+      sunDir,
+      sunColor: preset.sunColor,
+      sunIntensity: preset.sunIntensity,
+      ambientSky: preset.ambientSky,
+      ambientGround: preset.ambientGround,
+      ambientIntensity: preset.ambientIntensity,
+      blockLightBoost: preset.blockLightBoost,
+      fogColor: preset.fogColor,
+      fogStart: fullSpan * (2.2 / fogTightness),
+      fogEnd: fullSpan * (6.2 / fogTightness),
+      fogEnabled: settings.fog,
+      isFlat: false,
+      hdrScale,
+      timeSec,
+    };
+    if (hasDyn) {
+      this.entityRenderer.prepareEntities(
+        this.simEntities,
+        this.simParticles,
+        this.activeSampler,
+        viewMatrix,
+        timeSec,
+        this.simFrameAlpha
+      );
+      this.entityRenderer.drawOpaqueEntities(entUniforms);
+    }
+
+    // 4c. Draw Back-to-Front Sorted TRANSPARENT voxels (water, stained glass, bubble columns) with depthMask(false)!
+    const visTrans = this.getSortedVisibleTransparentBuckets(cameraPos);
+    if (visTrans.length > 0) {
+      gl.useProgram(this.voxelProg);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.atlasTexture);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(
+        gl.TEXTURE_2D,
+        this.shadowCsm0
+          ? this.shadowCsm0.depthTex
+          : this.shadowCsm1?.depthTex ?? this.dummyShadowTex
+      );
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(
+        gl.TEXTURE_2D,
+        this.shadowCsm1 ? this.shadowCsm1.depthTex : this.dummyShadowTex
+      );
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(false);
+      gl.disable(gl.CULL_FACE);
+      for (let i = 0; i < visTrans.length; i++) {
+        gl.bindVertexArray(visTrans[i].vao);
+        gl.drawElements(gl.TRIANGLES, visTrans[i].quadCount * 6, gl.UNSIGNED_INT, 0);
+      }
+      gl.bindVertexArray(null);
+      gl.depthMask(true);
+      gl.enable(gl.CULL_FACE);
+    }
+
+    // 4d. Draw Transparent 3D Particles (redstone sparkles, bubble rings, fire embers, smoke puffs!)
+    if (hasDyn) {
+      this.entityRenderer.drawTransparentParticles(entUniforms);
+    }
+
+    // 4e. Native depth-matched wireframe grid + selection box
+    this.entityRenderer.drawNativeOverlays(
+      viewMatrix,
+      projMatrix,
+      this.currentVolumeSize,
+      this.nativeOverlay.showGrid,
+      this.nativeOverlay.highlightPos,
+      this.nativeOverlay.hoverPos,
+      this.nativeOverlay.selectedEntityBox
+    );
     gl.activeTexture(gl.TEXTURE0);
 
     if (drawOverlay) {
@@ -1090,12 +1436,13 @@ export class WebGL2VoxelRenderer {
         gl.bindVertexArray(this.quadVao);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-        // Separable bilateral blur (horizontal -> vertical)
+        // Separable bilateral blur (horizontal -> vertical) with linearized depth!
         gl.useProgram(this.ssaoBlurProg);
         gl.activeTexture(gl.TEXTURE1);
         gl.bindTexture(gl.TEXTURE_2D, st.depthTex);
         gl.uniform1i(gl.getUniformLocation(this.ssaoBlurProg, 'uDepthTex'), 1);
         gl.uniform1i(gl.getUniformLocation(this.ssaoBlurProg, 'uAoTex'), 0);
+        gl.uniformMatrix4fv(gl.getUniformLocation(this.ssaoBlurProg, 'mInvProj'), false, invProj);
 
         gl.bindFramebuffer(gl.FRAMEBUFFER, this.ssaoRtB.fbo);
         gl.activeTexture(gl.TEXTURE0);
@@ -1213,6 +1560,7 @@ export class WebGL2VoxelRenderer {
     const gl = this.gl;
     this.activeMeshJob?.cancel();
     this.activeMeshJob = null;
+    this.entityRenderer.dispose();
     this.clearBuckets();
     this.disposeShadow(this.shadowCsm0);
     this.disposeShadow(this.shadowCsm1);

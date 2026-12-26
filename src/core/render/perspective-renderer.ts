@@ -271,6 +271,20 @@ function intersectVoxelSubShape(
     boxes = [[0, 0.5, 0, 1, 1, 1]];
   } else if (shape === 'stair') {
     boxes = getStairBoxes(state);
+  } else if (short.endsWith('rail') && state.properties.shape?.startsWith('ascending_')) {
+    // 4-step sloped ramp approximating the 45-degree ascending rail!
+    const sh = state.properties.shape;
+    boxes = [];
+    for (let s = 0; s < 4; s++) {
+      const t0 = s * 0.25;
+      const t1 = (s + 1) * 0.25;
+      const y0 = t0;
+      const y1 = Math.min(1, y0 + 0.14);
+      if (sh === 'ascending_east') boxes.push([t0, y0, 0, t1, y1, 1]);
+      else if (sh === 'ascending_west') boxes.push([1 - t1, y0, 0, 1 - t0, y1, 1]);
+      else if (sh === 'ascending_south') boxes.push([0, y0, t0, 1, y1, t1]);
+      else boxes.push([0, y0, 1 - t1, 1, y1, 1 - t0]); // ascending_north
+    }
   } else if (shape === 'flat') {
     boxes = [[0, 0, 0, 1, 0.08, 1]];
   } else if (shape === 'thin') {

@@ -17,6 +17,7 @@ export interface TileEntityItem {
   slot: number;
   id: string;
   count: number;
+  customName?: string;
 }
 
 export interface TileEntityData {
@@ -27,8 +28,107 @@ export interface TileEntityData {
   signLines?: string[];
   /** Optional container preview items */
   items?: TileEntityItem[];
+  /** Mob ID for minecraft:spawner (e.g. "zombie") */
+  spawnerMob?: string;
+  /** Disabled slot indices (0..8) for minecraft:crafter */
+  disabledSlots?: number[];
+  /** Lectern page index for comparator signal */
+  lecternPage?: number;
+  /** Jukebox music disc ID */
+  jukeboxRecord?: string;
+  /** Cached comparator analog output */
+  outputSignal?: number;
   /** Raw extra NBT tags preserved across round-trips */
   extraNbt?: Record<string, unknown>;
+}
+
+export type SimMobType =
+  | 'zombie'
+  | 'skeleton'
+  | 'creeper'
+  | 'spider'
+  | 'witch'
+  | 'enderman'
+  | 'iron_golem'
+  | 'villager'
+  | 'chicken'
+  | 'cow'
+  | 'sheep'
+  | 'pig'
+  | 'slime'
+  | 'zombified_piglin'
+  | 'blaze'
+  | 'wither_skeleton'
+  | 'guardian'
+  | 'drowned'
+  | 'cat'
+  | 'snow_golem'
+  | 'endermite';
+
+export type SimEntityType =
+  | SimMobType
+  | 'minecart'
+  | 'hopper_minecart'
+  | 'chest_minecart'
+  | 'tnt_minecart'
+  | 'item';
+
+export interface ResolvedSimSpawner {
+  id: string;
+  type: 'point' | 'zone' | 'dark_room' | 'villager_golem' | 'cage';
+  mob: SimMobType | SimMobType[];
+  pos?: Vec3;
+  from?: Vec3;
+  to?: Vec3;
+  intervalTicks: number;
+  count: number;
+  maxNearby: number;
+  baby?: boolean;
+  woolColor?: string;
+  lightMax?: number;
+  requireSolidFloor?: boolean;
+  enabled: boolean;
+}
+
+export interface ResolvedSimEntity {
+  id?: string;
+  type: SimEntityType;
+  pos: [number, number, number];
+  facing?: HorizontalDir;
+  velocity?: [number, number, number];
+  baby?: boolean;
+  woolColor?: string;
+  sheared?: boolean;
+  sitting?: boolean;
+  inMinecart?: boolean;
+  nameTag?: string;
+  slimeSize?: 1 | 2 | 4;
+  item?: string;
+  count?: number;
+  items?: TileEntityItem[];
+}
+
+export interface ResolvedSimTrigger {
+  id: string;
+  label: string;
+  action: 'pulse_button' | 'toggle_lever' | 'inject_items' | 'trigger_spawner' | 'grow_crops';
+  pos?: Vec3;
+  items?: TileEntityItem[];
+  spawnerId?: string;
+}
+
+export interface ResolvedSimulationConfig {
+  enabled: boolean;
+  autoStart: boolean;
+  tickRate: number;
+  randomTickSpeed: number;
+  mobGriefing: boolean;
+  dayTime: number;
+  dimension: 'overworld' | 'nether' | 'end';
+  maxEntities: number;
+  spawners: ResolvedSimSpawner[];
+  entities: ResolvedSimEntity[];
+  triggers: ResolvedSimTrigger[];
 }
 
 export type LintSeverity = 'error' | 'warning';

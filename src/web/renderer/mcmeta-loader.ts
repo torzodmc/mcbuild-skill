@@ -12,8 +12,18 @@ import { BlockRegistry } from '../../core/registry/block-registry.ts';
 import type { RawBlocksJson } from '../../core/types.ts';
 import { getBlockFlagsForRender } from './tint-colors.ts';
 
+export interface AtlasMetaInfo {
+  readonly texSize: number;
+  readonly rects: Readonly<Record<string, [number, number, number, number]>>;
+  readonly animFrameCounts: ReadonlyMap<string, number>;
+}
+
+export interface ExtendedResources extends Resources {
+  readonly atlasMeta?: AtlasMetaInfo;
+}
+
 export interface DeepslateResourcesBundle {
-  resources: Resources;
+  resources: ExtendedResources;
   registry: BlockRegistry;
 }
 
@@ -110,10 +120,21 @@ export function loadDeepslateResources(): Promise<DeepslateResourcesBundle> {
     const atlasImageData = ctx.getImageData(0, 0, texSize, texSize);
 
     const uvMap: Record<string, UV> = {};
+    const animFrameCounts = new Map<string, number>();
     for (const [key, rect] of Object.entries(atlasJson)) {
       const [rx, ry, rw, rh] = rect;
-      // Animated block textures (water_still, lava_flow, sea_lantern, etc.) stack frames vertically: clamp to frame 0!
-      const frameH = key.startsWith('block/') && rh > rw ? rw : rh;
+      // Animated block textures (water_still, lava_flow, fire_0, etc.) stack frames vertically: clamp to frame 0 and record frame count!
+      let frameH = rh;
+      if (key.startsWith('block/') && rw > 0 && rh > rw && rh % rw === 0) {
+        frameH = rw;
+        const frames = Math.min(64, Math.floor(rh / rw));
+        if (frames > 1) {
+          animFrameCounts.set(key, frames);
+          animFrameCounts.set(`minecraft:${key}`, frames);
+        }
+      } else if (key.startsWith('block/') && rh > rw) {
+        frameH = rw;
+      }
       const uv: UV = [
         rx / texSize,
         ry / texSize,
@@ -123,6 +144,18 @@ export function loadDeepslateResources(): Promise<DeepslateResourcesBundle> {
       uvMap[`minecraft:${key}`] = uv;
       uvMap[key] = uv;
     }
+
+    // Fix missing vanilla banner alias requested by deepslate SpecialRenderer (`entity/banner/banner_base` -> `entity/banner_base`)
+    if (uvMap['entity/banner_base'] && !uvMap['entity/banner/banner_base']) {
+      uvMap['entity/banner/banner_base'] = uvMap['entity/banner_base'];
+      uvMap['minecraft:entity/banner/banner_base'] = uvMap['entity/banner_base'];
+    }
+
+    const atlasMeta: AtlasMetaInfo = {
+      texSize,
+      rects: atlasJson,
+      animFrameCounts,
+    };
 
     const textureAtlas = new TextureAtlas(atlasImageData, uvMap);
 
@@ -209,7 +242,8 @@ export function loadDeepslateResources(): Promise<DeepslateResourcesBundle> {
 
     const registry = new BlockRegistry(blocksJson);
 
-    const resources: Resources = {
+    const resources: ExtendedResources = {
+      atlasMeta,
       getBlockDefinition(id: Identifier): BlockDefinition | null {
         return blockDefinitions.get(id.toString()) ?? null;
       },

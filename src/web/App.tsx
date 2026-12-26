@@ -32,7 +32,11 @@ import {
   saveShaderSettings,
   type ShaderSettings,
 } from './renderer/shader-presets.ts';
+import type { SimEntityType } from '../core/types.ts';
+import { SimulationEngine, type SimBlockInspection, type SimEntityInspection, type SimStatsSnapshot } from '../core/sim/simulation-engine.ts';
 import { ViewportCanvas } from './components/ViewportCanvas.tsx';
+import { SimulationBar } from './components/SimulationBar.tsx';
+import { LiveInspectorPopup } from './components/LiveInspectorPopup.tsx';
 import {
   SHOWCASE_SAMPLES,
   UploadAndGalleryBar,
@@ -131,9 +135,24 @@ function cleanUploadedJsonText(raw: string): string {
   return trimmed;
 }
 
+const BROWSER_AUTO_LINT_VOLUME_LIMIT = 1_000_000;
+const SIM_AUTO_VOLUME_LIMIT = 1_000_000;
+const SIM_EXPLICIT_VOLUME_LIMIT = 2_500_000;
+
+function yieldToPaintFrame(): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => setTimeout(resolve, 0));
+    } else {
+      setTimeout(resolve, 0);
+    }
+  });
+}
+
 export function App() {
   const [bundle, setBundle] = useState<DeepslateResourcesBundle | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [compilingStatus, setCompilingStatus] = useState<string | null>(null);
 
   const [selectedSampleId, setSelectedSampleId] = useState<string>(SHOWCASE_SAMPLES[0].id);
   const [jsonSource, setJsonSource] = useState<string>('');
@@ -239,7 +258,18 @@ export function App() {
   const [ctrl, setCtrl] = useState<ViewportController | null>(null);
   const [focusEditorSeq, setFocusEditorSeq] = useState(0);
 
-  const activeGrid: VoxelVolume | null =
+  // Live Minecraft 1.21.4 Redstone, Fluid, Hopper, Rail & Mob Simulation State
+  const simEngineRef = useRef<SimulationEngine | null>(null);
+  const [simPlaying, setSimPlaying] = useState(false);
+  const [simSpeed, setSimSpeed] = useState(1);
+  const [simResetSeq, setSimResetSeq] = useState(0);
+  const [simStats, setSimStats] = useState<SimStatsSnapshot | null>(null);
+  const [simGridRef, setSimGridRef] = useState<VoxelGrid | null>(null);
+  const [inspectedBlock, setInspectedBlock] = useState<SimBlockInspection | null>(null);
+  const [inspectedEntity, setInspectedEntity] = useState<SimEntityInspection | null>(null);
+  const selectedInspectTargetRef = useRef<{ kind: 'block'; pos: Vec3 } | { kind: 'entity'; id: string } | null>(null);
+
+  const baseGrid: VoxelVolume | null =
     compiledAssembly?.world ??
     importedGrid?.grid ??
     (compiled
@@ -247,6 +277,8 @@ export function App() {
         ? compiled.passSnapshots[activePassIndex].grid
         : compiled.grid
       : null);
+
+  const activeGrid: VoxelVolume | null = simGridRef ?? baseGrid;
 
   const activeMeta = compiledAssembly
     ? compiledAssembly.assembly.meta
@@ -315,6 +347,247 @@ export function App() {
     : [];
   const selectedRoomZone =
     compiled && activeRoomId ? compiled.zones[activeRoomId] ?? null : null;
+
+  // Initialize / reset SimulationEngine whenever the loaded single-build VoxelGrid changes
+  useEffect(() => {
+    if (!bundle || compiledAssembly || !baseGrid || !('clone' in baseGrid)) {
+      simEngineRef.current = null;
+      setSimGridRef(null);
+      setSimStats(null);
+      setSimPlaying(false);
+      setInspectedBlock(null);
+      setInspectedEntity(null);
+      selectedInspectTargetRef.current = null;
+      ctrl?.setSimulationRenderState([], [], 1);
+      return;
+    }
+    const simCfg = compiled?.simulation;
+    const vol = (baseGrid as VoxelGrid).volume;
+    const allowSim =
+      vol <= SIM_AUTO_VOLUME_LIMIT ||
+      (Boolean(simCfg?.enabled) && vol <= SIM_EXPLICIT_VOLUME_LIMIT);
+    if (!allowSim) {
+      simEngineRef.current = null;
+      setSimGridRef(null);
+      setSimStats(null);
+      setSimPlaying(false);
+      setInspectedBlock(null);
+      setInspectedEntity(null);
+      selectedInspectTargetRef.current = null;
+      ctrl?.setSimulationRenderState([], [], 1);
+      return;
+    }
+    const engine = new SimulationEngine(baseGrid as VoxelGrid, bundle.registry, {
+      config: simCfg,
+    });
+    simEngineRef.current = engine;
+    setSimGridRef(engine.grid);
+    setSimStats(engine.getStats());
+    setInspectedBlock(null);
+    setInspectedEntity(null);
+    selectedInspectTargetRef.current = null;
+    setSimPlaying(Boolean(simCfg?.autoStart));
+    ctrl?.setSimulationRenderState(engine.entities, engine.particles, 1);
+  }, [bundle, compiled, compiledAssembly, importedGrid, activePassIndex, simResetSeq]);
+
+  // Sync entity render state once ViewportController mounts
+  useEffect(() => {
+    const engine = simEngineRef.current;
+    if (ctrl && engine) {
+      ctrl.setSimulationRenderState(engine.entities, engine.particles, 1);
+    }
+  }, [ctrl, simGridRef]);
+
+  const refreshLiveInspector = useCallback(() => {
+    const engine = simEngineRef.current;
+    const target = selectedInspectTargetRef.current;
+    if (!engine || !target) return;
+    if (target.kind === 'block') {
+      setInspectedBlock(engine.inspectBlock(target.pos));
+      setInspectedEntity(null);
+    } else {
+      const info = engine.inspectEntity(target.id);
+      setInspectedEntity(info);
+      setInspectedBlock(null);
+      if (!info) {
+        selectedInspectTargetRef.current = null;
+        ctrl?.setSelectedEntityId(null);
+      }
+    }
+  }, [ctrl]);
+
+  const applySimDelta = useCallback(
+    (delta: { dirtyVoxels: Vec3[]; geometryChanged: boolean; lightChanged: boolean }, alpha = 1) => {
+      const engine = simEngineRef.current;
+      if (!engine || !ctrl) return;
+      if (delta.dirtyVoxels.length > 0) {
+        ctrl.updateDirtyVoxels(delta.dirtyVoxels, {
+          geometryChanged: delta.geometryChanged,
+          lightChanged: delta.lightChanged,
+        });
+      }
+      ctrl.setSimulationRenderState(engine.entities, engine.particles, alpha);
+    },
+    [ctrl]
+  );
+
+  // Smooth 60 FPS Simulation Loop (20 * simSpeed TPS with sub-tick interpolation!)
+  useEffect(() => {
+    if (!simPlaying) return;
+    let rafId = 0;
+    let lastMs = performance.now();
+    let accumMs = 0;
+    let lastUiSyncMs = 0;
+
+    const frame = (now: number) => {
+      const engine = simEngineRef.current;
+      if (!engine) return;
+      const dtMs = Math.min(120, now - lastMs);
+      lastMs = now;
+      const tickMs = 1000 / (20 * simSpeed);
+      accumMs += dtMs;
+
+      const maxSteps = Math.max(2, Math.ceil(simSpeed * 2));
+      let steps = 0;
+      const batchDirty: Vec3[] = [];
+      let anyGeom = false;
+      let anyLight = false;
+
+      while (accumMs >= tickMs && steps < maxSteps) {
+        const d = engine.stepTick();
+        if (d.dirtyVoxels.length > 0) {
+          for (let i = 0; i < d.dirtyVoxels.length; i++) batchDirty.push(d.dirtyVoxels[i]);
+        }
+        if (d.geometryChanged) anyGeom = true;
+        if (d.lightChanged) anyLight = true;
+        accumMs -= tickMs;
+        steps++;
+      }
+      if (accumMs > tickMs * 2) accumMs = 0;
+
+      const alpha = Math.max(0, Math.min(1, accumMs / tickMs));
+      if (ctrl) {
+        if (batchDirty.length > 0) {
+          ctrl.updateDirtyVoxels(batchDirty, { geometryChanged: anyGeom, lightChanged: anyLight });
+        }
+        ctrl.setSimulationRenderState(engine.entities, engine.particles, alpha);
+      }
+
+      if (now - lastUiSyncMs >= 160) {
+        lastUiSyncMs = now;
+        setSimStats(engine.getStats());
+        refreshLiveInspector();
+      }
+      rafId = requestAnimationFrame(frame);
+    };
+
+    rafId = requestAnimationFrame(frame);
+    return () => cancelAnimationFrame(rafId);
+  }, [simPlaying, simSpeed, ctrl, refreshLiveInspector]);
+
+  const handleStepTick = useCallback(() => {
+    const engine = simEngineRef.current;
+    if (!engine) return;
+    setSimPlaying(false);
+    const d = engine.stepTick();
+    applySimDelta(d, 1);
+    setSimStats(engine.getStats());
+    refreshLiveInspector();
+  }, [applySimDelta, refreshLiveInspector]);
+
+  const handleResetSim = useCallback(() => {
+    setSimPlaying(false);
+    setSimResetSeq((s) => s + 1);
+  }, []);
+
+  const handleQuickSpawn = useCallback(
+    (type: SimEntityType) => {
+      const engine = simEngineRef.current;
+      if (!engine) return;
+      const basePos: [number, number, number] = selectedHit
+        ? [selectedHit.pos[0] + 0.5, selectedHit.pos[1] + 1.05, selectedHit.pos[2] + 0.5]
+        : [
+            Math.floor(engine.grid.size[0] * 0.5) + 0.5,
+            Math.min(engine.grid.size[1] - 2, Math.max(2, Math.floor(engine.grid.size[1] * 0.6))),
+            Math.floor(engine.grid.size[2] * 0.5) + 0.5,
+          ];
+      engine.spawnEntity({
+        type,
+        pos: basePos,
+        item: type === 'item' ? 'minecraft:iron_ingot' : undefined,
+        count: type === 'item' ? 8 : undefined,
+      });
+      ctrl?.setSimulationRenderState(engine.entities, engine.particles, 1);
+      setSimStats(engine.getStats());
+    },
+    [ctrl, selectedHit]
+  );
+
+  const handleRunTrigger = useCallback(
+    (triggerId: string) => {
+      const engine = simEngineRef.current;
+      if (!engine) return;
+      const d = engine.runTrigger(triggerId);
+      applySimDelta(d, 1);
+      setSimStats(engine.getStats());
+      refreshLiveInspector();
+    },
+    [applySimDelta, refreshLiveInspector]
+  );
+
+  const handleInteractBlock = useCallback(
+    (pos: Vec3) => {
+      const engine = simEngineRef.current;
+      if (!engine) return;
+      const d = engine.interactBlock(pos);
+      applySimDelta(d, 1);
+      setSimStats(engine.getStats());
+      setInspectedBlock(engine.inspectBlock(pos));
+    },
+    [applySimDelta]
+  );
+
+  const handleViewportSelect = useCallback(
+    (hit: RaycastHit | null) => {
+      setSelectedHit(hit);
+      if (!hit) {
+        setHighlightPos(null);
+        setInspectedBlock(null);
+        setInspectedEntity(null);
+        selectedInspectTargetRef.current = null;
+        ctrl?.setSelectedEntityId(null);
+        return;
+      }
+
+      const engine = simEngineRef.current;
+      if (hit.entityId && engine) {
+        setHighlightPos(null);
+        ctrl?.setSelectedEntityId(hit.entityId);
+        selectedInspectTargetRef.current = { kind: 'entity', id: hit.entityId };
+        setInspectedBlock(null);
+        setInspectedEntity(engine.inspectEntity(hit.entityId));
+        return;
+      }
+
+      setHighlightPos(hit.pos);
+      ctrl?.setSelectedEntityId(null);
+      if (engine) {
+        selectedInspectTargetRef.current = { kind: 'block', pos: hit.pos };
+        setInspectedEntity(null);
+        const info = engine.inspectBlock(hit.pos);
+        // Directly flip levers / press buttons / open trapdoors & doors on click!
+        if (info?.isInteractable) {
+          const d = engine.interactBlock(hit.pos);
+          applySimDelta(d, 1);
+          setSimStats(engine.getStats());
+          setInspectedBlock(engine.inspectBlock(hit.pos));
+        } else {
+          setInspectedBlock(info);
+        }
+      }
+    },
+    [ctrl, applySimDelta]
+  );
 
   const compileAssemblyJsonText = useCallback(
     async (
@@ -389,7 +662,7 @@ export function App() {
   );
 
   const compileJsonText = useCallback(
-    (
+    async (
       text: string,
       resBundle: DeepslateResourcesBundle | null = bundle,
       preserveCamera = false,
@@ -400,16 +673,20 @@ export function App() {
         setFocusEditorSeq((s) => s + 1);
         return;
       }
+      setCompilingStatus('Compiling blueprint...');
+      await yieldToPaintFrame();
       try {
         const cleanedText = cleanUploadedJsonText(text);
         const parsedRaw = JSON.parse(cleanedText);
         if (parsedRaw && typeof parsedRaw === 'object' && 'modules' in parsedRaw && 'placements' in parsedRaw) {
-          void compileAssemblyJsonText(cleanedText, resBundle, preserveCamera, linkedFilesOverride);
+          await compileAssemblyJsonText(cleanedText, resBundle, preserveCamera, linkedFilesOverride);
           return;
         }
         const bp = parseBuildBlueprint(parsedRaw);
+        const bpVolume = bp.meta.size[0] * bp.meta.size[1] * bp.meta.size[2];
+        const linterFn = bpVolume <= BROWSER_AUTO_LINT_VOLUME_LIMIT ? runLinters : undefined;
         if (bp.areaFiles && Object.keys(bp.areaFiles).length > 0) {
-          void compileBlueprintWithAreasAsync(
+          const res = await compileBlueprintWithAreasAsync(
             bp,
             resBundle.registry,
             async (relPath) => {
@@ -425,20 +702,18 @@ export function App() {
               }
               return areaResp.json();
             },
-            runLinters
-          )
-            .then((res) => applyCompiledBuild(res, preserveCamera))
-            .catch((err) => {
-              setCompileError(err instanceof Error ? err.message : String(err));
-              setFocusEditorSeq((s) => s + 1);
-            });
+            linterFn
+          );
+          applyCompiledBuild(res, preserveCamera);
           return;
         }
-        const res = compileBlueprint(bp, resBundle.registry, runLinters);
+        const res = compileBlueprint(bp, resBundle.registry, linterFn);
         applyCompiledBuild(res, preserveCamera);
       } catch (err) {
         setCompileError(err instanceof Error ? err.message : String(err));
         setFocusEditorSeq((s) => s + 1);
+      } finally {
+        setCompilingStatus(null);
       }
     },
     [applyCompiledBuild, bundle, compileAssemblyJsonText]
@@ -481,7 +756,10 @@ export function App() {
         imported = importVanillaStructure(buf, resBundle.registry);
       }
 
-      const issues = runLinters(imported.grid, resBundle.registry);
+      const issues =
+        imported.grid.volume <= BROWSER_AUTO_LINT_VOLUME_LIMIT
+          ? runLinters(imported.grid, resBundle.registry)
+          : [];
       const materials = imported.grid.computeBillOfMaterials();
       const maxGridY = Math.max(0, imported.grid.size[1] - 1);
       const stats: BuildStats = {
@@ -533,14 +811,26 @@ export function App() {
         if (embedded && !cancelled) {
           setSelectedSampleId('custom');
           if (embedded.kind === 'assembly') {
+            setCompilingStatus('Compiling large assembly...');
+            await yieldToPaintFrame();
             setJsonSource(embedded.content);
-            await compileAssemblyJsonText(embedded.content, resBundle, false, embedded.linkedFiles);
+            try {
+              await compileAssemblyJsonText(embedded.content, resBundle, false, embedded.linkedFiles);
+            } finally {
+              setCompilingStatus(null);
+            }
           } else if (embedded.kind === 'json') {
             setJsonSource(embedded.content);
-            compileJsonText(embedded.content, resBundle, false, embedded.linkedFiles);
+            await compileJsonText(embedded.content, resBundle, false, embedded.linkedFiles);
           } else {
-            const buf = decodeBase64ToBytes(embedded.content);
-            loadBinarySchematicBuffer(buf, embedded.filename, embedded.kind, resBundle);
+            setCompilingStatus('Importing schematic...');
+            await yieldToPaintFrame();
+            try {
+              const buf = decodeBase64ToBytes(embedded.content);
+              loadBinarySchematicBuffer(buf, embedded.filename, embedded.kind, resBundle);
+            } finally {
+              setCompilingStatus(null);
+            }
           }
           loadedAutoload = true;
         }
@@ -757,9 +1047,11 @@ export function App() {
           ref={viewportHostRef}
           className="relative flex-1 min-h-[280px] lg:min-h-0 bg-[#0e141f]"
         >
-          {!bundle && (
+          {(!bundle || compilingStatus) && (
             <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-950/90 text-xs text-slate-300">
-              Loading Minecraft 1.21.4 block models &amp; texture atlas...
+              {!bundle
+                ? 'Loading Minecraft 1.21.4 block models & texture atlas...'
+                : compilingStatus}
             </div>
           )}
 
@@ -780,13 +1072,38 @@ export function App() {
             hoveredHit={hoveredHit}
             selectedHit={selectedHit}
             onHover={setHoveredHit}
-            onSelect={(hit) => {
-              setSelectedHit(hit);
-              setHighlightPos(hit ? hit.pos : null);
-            }}
+            onSelect={handleViewportSelect}
             onControllerReady={setCtrl}
             presetRequest={presetRequest}
             buildSeq={buildSeq}
+          />
+
+          {simStats && (
+            <SimulationBar
+              playing={simPlaying}
+              speed={simSpeed}
+              stats={simStats}
+              triggers={compiled?.simulation?.triggers ?? []}
+              hasRoomsBarAbove={!isFullscreen && !compiledAssembly && Boolean(compiled && roomZonesList.length > 0)}
+              onTogglePlay={() => setSimPlaying((p) => !p)}
+              onStepTick={handleStepTick}
+              onChangeSpeed={setSimSpeed}
+              onReset={handleResetSim}
+              onQuickSpawn={handleQuickSpawn}
+              onRunTrigger={handleRunTrigger}
+            />
+          )}
+
+          <LiveInspectorPopup
+            blockInfo={inspectedBlock}
+            entityInfo={inspectedEntity}
+            onInteractBlock={handleInteractBlock}
+            onClose={() => {
+              setInspectedBlock(null);
+              setInspectedEntity(null);
+              selectedInspectTargetRef.current = null;
+              ctrl?.setSelectedEntityId(null);
+            }}
           />
 
           {!isFullscreen && compiledAssembly && (
@@ -928,6 +1245,19 @@ export function App() {
             jsonSource={jsonSource}
             compileError={compileError}
             focusEditorSeq={focusEditorSeq}
+            simStats={simStats}
+            simPlaying={simPlaying}
+            onToggleSpawner={(id, en) => {
+              simEngineRef.current?.toggleSpawner(id, en);
+              if (simEngineRef.current) setSimStats(simEngineRef.current.getStats());
+            }}
+            onTriggerSpawnerNow={(id) => {
+              const engine = simEngineRef.current;
+              if (!engine) return;
+              const d = engine.triggerSpawnerNow(id);
+              applySimDelta(d, 1);
+              setSimStats(engine.getStats());
+            }}
             onChangeJsonSource={setJsonSource}
             onRecompile={(override) => compileJsonText(override ?? jsonSource)}
             onFocusVoxel={(pos) => {

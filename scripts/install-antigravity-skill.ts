@@ -50,6 +50,8 @@ function main(): void {
     join(root, 'prompts', 'mcbuild', 'SKILL.md'),
     join(root, 'skills', 'mcbuild-large', 'SKILL.md'),
     join(root, 'prompts', 'mcbuild-large', 'SKILL.md'),
+    join(root, 'skills', 'mcbuild-redstone', 'SKILL.md'),
+    join(root, 'prompts', 'mcbuild-redstone', 'SKILL.md'),
     join(root, 'tools', 'launch_studio.py'),
     join(root, 'tools', 'stitch_to_html.py'),
     join(root, 'scripts', 'mcbuild.mjs'),
@@ -84,6 +86,16 @@ function main(): void {
     skillDocSrc: join(root, 'skills', 'mcbuild-large', 'SKILL.md'),
     aestheticsSrc,
     promptSrc: join(root, 'prompts', 'mcbuild-large', 'SKILL.md'),
+    promptName: 'standalone-SKILL.md',
+    includeStitcher: true,
+  });
+
+  installSkillPackage(root, {
+    name: 'mcbuild-redstone',
+    targetDir: join(skillsRoot, 'mcbuild-redstone'),
+    skillDocSrc: join(root, 'skills', 'mcbuild-redstone', 'SKILL.md'),
+    aestheticsSrc,
+    promptSrc: join(root, 'prompts', 'mcbuild-redstone', 'SKILL.md'),
     promptName: 'standalone-SKILL.md',
     includeStitcher: true,
   });

@@ -38,6 +38,8 @@ export interface VoxelLightingSampler {
     nz: number
   ): number;
   getMaterialCode(x: number, y: number, z: number): number;
+  /** Incrementally updates lighting after live simulation voxel mutations; returns extra dirty chunk keys. */
+  patchVoxels?(changedPositions: Iterable<Vec3>): Set<number>;
 }
 
 export function getBlockLightColor(state: CanonicalBlockState): [number, number, number] {
@@ -66,9 +68,13 @@ export function getBlockLightColor(state: CanonicalBlockState): [number, number,
   if (
     n === 'minecraft:redstone_torch' ||
     n === 'minecraft:redstone_wall_torch' ||
+    n === 'minecraft:repeater' ||
     n === 'minecraft:magma_block'
   ) {
-    return [1.0, 0.36, 0.20];
+    return [1.0, 0.28, 0.16];
+  }
+  if (n === 'minecraft:furnace' || n === 'minecraft:blast_furnace' || n === 'minecraft:smoker') {
+    return state.properties.lit === 'true' ? [1.0, 0.58, 0.22] : [0, 0, 0];
   }
   if (n === 'minecraft:copper_bulb' || n.endsWith('_copper_bulb')) {
     return state.properties.lit === 'true' ? [1.0, 0.64, 0.32] : [0, 0, 0];
@@ -96,11 +102,38 @@ export function getEffectiveBlockLightLevel(state: CanonicalBlockState): number 
   return getBlockLightEmission(state);
 }
 
+/**
+ * Computes per-block emissive glow intensity (0..1) packed into packed vertex `aAoMisc.g`.
+ * Scales cleanly so light-15 lava/glowstone/lanterns glow warmly, magma stays subtle,
+ * and active redstone circuits (dust 1..15, lit repeaters/comparators/observers/powered rails)
+ * glow crisp crimson even inside dark rooms and moonlight!
+ */
+export function getBlockEmissiveBoost(state: CanonicalBlockState): number {
+  const n = state.name;
+  if (n === 'minecraft:redstone_wire') {
+    const p = parseInt(state.properties.power ?? '0', 10) || 0;
+    return p > 0 ? 0.28 + (p / 15) * 0.72 : 0;
+  }
+  if (n === 'minecraft:repeater' || n === 'minecraft:comparator') {
+    return state.properties.powered === 'true' ? 0.58 : 0;
+  }
+  if (n === 'minecraft:observer') {
+    return state.properties.powered === 'true' ? 0.52 : 0;
+  }
+  if (n === 'minecraft:powered_rail' || n === 'minecraft:detector_rail' || n === 'minecraft:activator_rail') {
+    return state.properties.powered === 'true' ? 0.45 : 0;
+  }
+  const lvl = getEffectiveBlockLightLevel(state);
+  if (lvl <= 0) return 0;
+  if (n === 'minecraft:magma_block') return 0.34;
+  return Math.max(0.28, Math.min(1.0, lvl / 15));
+}
+
 export function classifyBlockMaterial(state: CanonicalBlockState): number {
   const n = state.name;
   if (isAirName(n)) return MATERIAL_SOLID;
   if (getEffectiveBlockLightLevel(state) > 0) return MATERIAL_EMISSIVE;
-  if (n === 'minecraft:water') return MATERIAL_WATER;
+  if (n === 'minecraft:water' || n === 'minecraft:bubble_column') return MATERIAL_WATER;
   if (
     n === 'minecraft:glass' ||
     n === 'minecraft:tinted_glass' ||
@@ -184,6 +217,7 @@ function isOpaqueLightBlocker(state: CanonicalBlockState): boolean {
     n.endsWith('_stained_glass_pane') ||
     n.endsWith('_leaves') ||
     n === 'minecraft:water' ||
+    n === 'minecraft:bubble_column' ||
     n === 'minecraft:ice' ||
     n.endsWith('_grate') ||
     n === 'minecraft:iron_bars' ||
@@ -201,6 +235,7 @@ function isAoOccluder(state: CanonicalBlockState): boolean {
   if (isAirName(n)) return false;
   if (
     n === 'minecraft:water' ||
+    n === 'minecraft:bubble_column' ||
     n === 'minecraft:lava' ||
     n === 'minecraft:glass' ||
     n === 'minecraft:glass_pane' ||
@@ -327,37 +362,42 @@ export function buildVoxelLightingSampler(
     );
   };
 
-  const palLen = volume.palette.length;
-  const opaqueLightMask = new Array<boolean>(palLen);
-  const opaqueAoMask = new Array<boolean>(palLen);
-  const materialMask = new Int8Array(palLen);
-  const emitLevelMask = new Uint8Array(palLen);
-  const emitColorMask = new Float32Array(palLen * 3);
+  const opaqueLightMask: boolean[] = [];
+  const opaqueAoMask: boolean[] = [];
+  const materialMask: number[] = [];
+  const emitLevelMask: number[] = [];
+  const emitColorMask: number[] = [];
 
-  for (let i = 0; i < palLen; i++) {
-    const st = volume.palette[i];
-    if (!st || isAirName(st.name)) {
-      opaqueLightMask[i] = false;
-      opaqueAoMask[i] = false;
-      materialMask[i] = MATERIAL_SOLID;
-      emitLevelMask[i] = 0;
-      continue;
+  const syncPaletteMasks = () => {
+    const palLen = volume.palette.length;
+    for (let i = opaqueLightMask.length; i < palLen; i++) {
+      const st = volume.palette[i];
+      if (!st || isAirName(st.name)) {
+        opaqueLightMask.push(false);
+        opaqueAoMask.push(false);
+        materialMask.push(MATERIAL_SOLID);
+        emitLevelMask.push(0);
+        emitColorMask.push(0, 0, 0);
+        continue;
+      }
+      opaqueLightMask.push(isOpaqueLightBlocker(st));
+      opaqueAoMask.push(isAoOccluder(st));
+      materialMask.push(classifyBlockMaterial(st));
+      const lvl = getEffectiveBlockLightLevel(st);
+      emitLevelMask.push(lvl);
+      if (lvl > 0) {
+        const [r, g, b] = getBlockLightColor(st);
+        emitColorMask.push(r, g, b);
+      } else {
+        emitColorMask.push(0, 0, 0);
+      }
     }
-    opaqueLightMask[i] = isOpaqueLightBlocker(st);
-    opaqueAoMask[i] = isAoOccluder(st);
-    materialMask[i] = classifyBlockMaterial(st);
-    const lvl = getEffectiveBlockLightLevel(st);
-    emitLevelMask[i] = lvl;
-    if (lvl > 0) {
-      const [r, g, b] = getBlockLightColor(st);
-      emitColorMask[i * 3] = r;
-      emitColorMask[i * 3 + 1] = g;
-      emitColorMask[i * 3 + 2] = b;
-    }
-  }
+  };
+  syncPaletteMasks();
 
   const getMaterialCode = (x: number, y: number, z: number): number => {
     if (!volume.inBounds(x, y, z) || !inVisible(x, y, z)) return MATERIAL_SOLID;
+    syncPaletteMasks();
     return materialMask[volume.getPaletteIndex(x, y, z)] ?? MATERIAL_SOLID;
   };
 
@@ -368,6 +408,7 @@ export function buildVoxelLightingSampler(
       inVisible,
       minY,
       maxY,
+      syncPaletteMasks,
       opaqueLightMask,
       opaqueAoMask,
       emitLevelMask,
@@ -382,6 +423,7 @@ export function buildVoxelLightingSampler(
     minY,
     maxY,
     box,
+    syncPaletteMasks,
     opaqueLightMask,
     opaqueAoMask,
     emitLevelMask,
@@ -395,15 +437,18 @@ function createDenseSampler(
   inVisible: (x: number, y: number, z: number) => boolean,
   minY: number,
   maxY: number,
+  syncPaletteMasks: () => void,
   opaqueLightMask: boolean[],
   opaqueAoMask: boolean[],
-  emitLevelMask: Uint8Array,
-  emitColorMask: Float32Array,
+  emitLevelMask: number[],
+  emitColorMask: number[],
   getMaterialCode: (x: number, y: number, z: number) => number
 ): VoxelLightingSampler {
   const [sx, sy, sz] = volume.size;
   const total = sx * sy * sz;
   const idxOf = (x: number, y: number, z: number) => x + z * sx + y * sx * sz;
+  const packChunkKey = (cx: number, cy: number, cz: number): number =>
+    (cy << 14) | (cz << 7) | cx;
 
   const isBlocked = (x: number, y: number, z: number): boolean => {
     if (!inVisible(x, y, z)) return false;
@@ -411,128 +456,160 @@ function createDenseSampler(
     return pIdx > 0 && opaqueLightMask[pIdx];
   };
 
-  // 1. Sky light (top-down column fill + lateral BFS decay)
   const sky = new Uint8Array(total);
-  const skyQ = new Int32Array(total);
-  let skyTail = 0;
-
-  for (let z = 0; z < sz; z++) {
-    for (let x = 0; x < sx; x++) {
-      for (let y = maxY; y >= minY; y--) {
-        if (isBlocked(x, y, z)) break;
-        const idx = idxOf(x, y, z);
-        sky[idx] = 15;
-        skyQ[skyTail++] = idx;
-      }
-    }
-  }
-
+  const blockRgb = new Uint8Array(total * 3);
   const strideZ = sx;
   const strideY = sx * sz;
-  let skyHead = 0;
-  while (skyHead < skyTail) {
-    const cur = skyQ[skyHead++];
-    const curLvl = sky[cur];
-    if (curLvl <= 1) continue;
-    const nextLvl = curLvl - 1;
-    const y = Math.floor(cur / strideY);
-    const rem = cur - y * strideY;
-    const z = Math.floor(rem / sx);
-    const x = rem - z * sx;
 
-    const tryPush = (nx: number, ny: number, nz: number, nIdx: number) => {
-      if (isBlocked(nx, ny, nz)) return;
-      if (nextLvl > sky[nIdx]) {
-        sky[nIdx] = nextLvl;
-        skyQ[skyTail++] = nIdx;
+  const recomputeDenseLight = () => {
+    syncPaletteMasks();
+    sky.fill(0);
+    blockRgb.fill(0);
+
+    // 1. Sky light (top-down column fill + lateral BFS decay)
+    const skyQ = new Int32Array(total);
+    let skyTail = 0;
+
+    for (let z = 0; z < sz; z++) {
+      for (let x = 0; x < sx; x++) {
+        for (let y = maxY; y >= minY; y--) {
+          if (isBlocked(x, y, z)) break;
+          const idx = idxOf(x, y, z);
+          sky[idx] = 15;
+          skyQ[skyTail++] = idx;
+        }
       }
-    };
-    if (x + 1 < sx) tryPush(x + 1, y, z, cur + 1);
-    if (x > 0) tryPush(x - 1, y, z, cur - 1);
-    if (z + 1 < sz) tryPush(x, y, z + 1, cur + strideZ);
-    if (z > 0) tryPush(x, y, z - 1, cur - strideZ);
-    if (y + 1 <= maxY) tryPush(x, y + 1, z, cur + strideY);
-    if (y > minY) tryPush(x, y - 1, z, cur - strideY);
-  }
-
-  // 2. RGB Block light BFS using typed Int32Array queue (zero JS array reallocation / GC churn)
-  const blockRgb = new Uint8Array(total * 3);
-  const blockQ = new Int32Array(Math.min(total * 2, 4_000_000));
-  let qTail = 0;
-
-  volume.forEachNonAir((x, y, z) => {
-    if (!inVisible(x, y, z)) return;
-    const pIdx = volume.getPaletteIndex(x, y, z);
-    const lvl = emitLevelMask[pIdx];
-    if (lvl <= 0) return;
-    const r = Math.min(255, Math.round((lvl / 15) * emitColorMask[pIdx * 3] * 255));
-    const g = Math.min(255, Math.round((lvl / 15) * emitColorMask[pIdx * 3 + 1] * 255));
-    const b = Math.min(255, Math.round((lvl / 15) * emitColorMask[pIdx * 3 + 2] * 255));
-    const idx = idxOf(x, y, z);
-    const o = idx * 3;
-    let pushed = false;
-    if (r > blockRgb[o]) {
-      blockRgb[o] = r;
-      pushed = true;
     }
-    if (g > blockRgb[o + 1]) {
-      blockRgb[o + 1] = g;
-      pushed = true;
-    }
-    if (b > blockRgb[o + 2]) {
-      blockRgb[o + 2] = b;
-      pushed = true;
-    }
-    if (pushed && qTail < blockQ.length) {
-      blockQ[qTail++] = idx;
-    }
-  });
 
-  const stepDecay = Math.round(255 / 15);
-  let head = 0;
-  while (head < qTail) {
-    const cur = blockQ[head++];
-    const o = cur * 3;
-    const nr = blockRgb[o] - stepDecay;
-    const ng = blockRgb[o + 1] - stepDecay;
-    const nb = blockRgb[o + 2] - stepDecay;
-    if (nr <= 0 && ng <= 0 && nb <= 0) continue;
+    let skyHead = 0;
+    while (skyHead < skyTail) {
+      const cur = skyQ[skyHead++];
+      const curLvl = sky[cur];
+      if (curLvl <= 1) continue;
+      const nextLvl = curLvl - 1;
+      const y = Math.floor(cur / strideY);
+      const rem = cur - y * strideY;
+      const z = Math.floor(rem / sx);
+      const x = rem - z * sx;
 
-    const y = Math.floor(cur / strideY);
-    const rem = cur - y * strideY;
-    const z = Math.floor(rem / sx);
-    const x = rem - z * sx;
+      const tryPush = (nx: number, ny: number, nz: number, nIdx: number) => {
+        if (isBlocked(nx, ny, nz)) return;
+        if (nextLvl > sky[nIdx]) {
+          sky[nIdx] = nextLvl;
+          skyQ[skyTail++] = nIdx;
+        }
+      };
+      if (x + 1 < sx) tryPush(x + 1, y, z, cur + 1);
+      if (x > 0) tryPush(x - 1, y, z, cur - 1);
+      if (z + 1 < sz) tryPush(x, y, z + 1, cur + strideZ);
+      if (z > 0) tryPush(x, y, z - 1, cur - strideZ);
+      if (y + 1 <= maxY) tryPush(x, y + 1, z, cur + strideY);
+      if (y > minY) tryPush(x, y - 1, z, cur - strideY);
+    }
 
-    const tryLight = (nx: number, ny: number, nz: number, nIdx: number) => {
-      if (isBlocked(nx, ny, nz)) return;
-      const no = nIdx * 3;
-      let updated = false;
-      if (nr > blockRgb[no]) {
-        blockRgb[no] = nr;
-        updated = true;
+    // 2. RGB Block light BFS
+    const blockQ = new Int32Array(Math.min(total * 2, 4_000_000));
+    let qTail = 0;
+
+    volume.forEachNonAir((x, y, z) => {
+      if (!inVisible(x, y, z)) return;
+      const pIdx = volume.getPaletteIndex(x, y, z);
+      const lvl = emitLevelMask[pIdx];
+      if (lvl <= 0) return;
+      const r = Math.min(255, Math.round((lvl / 15) * emitColorMask[pIdx * 3] * 255));
+      const g = Math.min(255, Math.round((lvl / 15) * emitColorMask[pIdx * 3 + 1] * 255));
+      const b = Math.min(255, Math.round((lvl / 15) * emitColorMask[pIdx * 3 + 2] * 255));
+      const idx = idxOf(x, y, z);
+      const o = idx * 3;
+      let pushed = false;
+      if (r > blockRgb[o]) {
+        blockRgb[o] = r;
+        pushed = true;
       }
-      if (ng > blockRgb[no + 1]) {
-        blockRgb[no + 1] = ng;
-        updated = true;
+      if (g > blockRgb[o + 1]) {
+        blockRgb[o + 1] = g;
+        pushed = true;
       }
-      if (nb > blockRgb[no + 2]) {
-        blockRgb[no + 2] = nb;
-        updated = true;
+      if (b > blockRgb[o + 2]) {
+        blockRgb[o + 2] = b;
+        pushed = true;
       }
-      if (updated && qTail < blockQ.length) {
-        blockQ[qTail++] = nIdx;
+      if (pushed && qTail < blockQ.length) {
+        blockQ[qTail++] = idx;
       }
-    };
-    if (x + 1 < sx) tryLight(x + 1, y, z, cur + 1);
-    if (x > 0) tryLight(x - 1, y, z, cur - 1);
-    if (z + 1 < sz) tryLight(x, y, z + 1, cur + strideZ);
-    if (z > 0) tryLight(x, y, z - 1, cur - strideZ);
-    if (y + 1 <= maxY) tryLight(x, y + 1, z, cur + strideY);
-    if (y > minY) tryLight(x, y - 1, z, cur - strideY);
-  }
+    });
+
+    const stepDecay = Math.round(255 / 15);
+    let head = 0;
+    while (head < qTail) {
+      const cur = blockQ[head++];
+      const o = cur * 3;
+      const nr = blockRgb[o] - stepDecay;
+      const ng = blockRgb[o + 1] - stepDecay;
+      const nb = blockRgb[o + 2] - stepDecay;
+      if (nr <= 0 && ng <= 0 && nb <= 0) continue;
+
+      const y = Math.floor(cur / strideY);
+      const rem = cur - y * strideY;
+      const z = Math.floor(rem / sx);
+      const x = rem - z * sx;
+
+      const tryLight = (nx: number, ny: number, nz: number, nIdx: number) => {
+        if (isBlocked(nx, ny, nz)) return;
+        const no = nIdx * 3;
+        let updated = false;
+        if (nr > blockRgb[no]) {
+          blockRgb[no] = nr;
+          updated = true;
+        }
+        if (ng > blockRgb[no + 1]) {
+          blockRgb[no + 1] = ng;
+          updated = true;
+        }
+        if (nb > blockRgb[no + 2]) {
+          blockRgb[no + 2] = nb;
+          updated = true;
+        }
+        if (updated && qTail < blockQ.length) {
+          blockQ[qTail++] = nIdx;
+        }
+      };
+      if (x + 1 < sx) tryLight(x + 1, y, z, cur + 1);
+      if (x > 0) tryLight(x - 1, y, z, cur - 1);
+      if (z + 1 < sz) tryLight(x, y, z + 1, cur + strideZ);
+      if (z > 0) tryLight(x, y, z - 1, cur - strideZ);
+      if (y + 1 <= maxY) tryLight(x, y + 1, z, cur + strideY);
+      if (y > minY) tryLight(x, y - 1, z, cur - strideY);
+    }
+  };
+
+  recomputeDenseLight();
 
   return {
     isDense: true,
+    patchVoxels(changedPositions: Iterable<Vec3>): Set<number> {
+      syncPaletteMasks();
+      const extraChunks = new Set<number>();
+      let any = false;
+      for (const [x, y, z] of changedPositions) {
+        any = true;
+        const cx0 = Math.max(0, (x - 15) >> 4);
+        const cx1 = Math.min((sx - 1) >> 4, (x + 15) >> 4);
+        const cy0 = Math.max(0, (y - 15) >> 4);
+        const cy1 = Math.min((sy - 1) >> 4, (y + 15) >> 4);
+        const cz0 = Math.max(0, (z - 15) >> 4);
+        const cz1 = Math.min((sz - 1) >> 4, (z + 15) >> 4);
+        for (let cy = cy0; cy <= cy1; cy++) {
+          for (let cz = cz0; cz <= cz1; cz++) {
+            for (let cx = cx0; cx <= cx1; cx++) {
+              extraChunks.add(packChunkKey(cx, cy, cz));
+            }
+          }
+        }
+      }
+      if (any) recomputeDenseLight();
+      return extraChunks;
+    },
     sampleBlockLight(x: number, y: number, z: number): [number, number, number] {
       const ix = Math.floor(x);
       const iy = Math.floor(y);
@@ -551,6 +628,7 @@ function createDenseSampler(
       return sky[idxOf(ix, iy, iz)] / 15;
     },
     sampleCornerAo(bx, by, bz, vx, vy, vz, nx, ny, nz): number {
+      syncPaletteMasks();
       return computeCornerAoFromVolume(
         volume,
         inVisible,
@@ -576,10 +654,11 @@ function createSparseSampler(
   minY: number,
   maxY: number,
   box: { minX: number; minY: number; minZ: number; maxX: number; maxY: number; maxZ: number } | null,
+  syncPaletteMasks: () => void,
   opaqueLightMask: boolean[],
   opaqueAoMask: boolean[],
-  emitLevelMask: Uint8Array,
-  emitColorMask: Float32Array,
+  emitLevelMask: number[],
+  emitColorMask: number[],
   getMaterialCode: (x: number, y: number, z: number) => number
 ): VoxelLightingSampler {
   // Zero-string-GC integer spatial hash (16x16x16 buckets) + flat Int16Array heightmap!
@@ -715,6 +794,7 @@ function createSparseSampler(
       return openNeighbors > 0 ? 0.58 + openNeighbors * 0.08 : 0.30;
     },
     sampleCornerAo(bx, by, bz, vx, vy, vz, nx, ny, nz): number {
+      syncPaletteMasks();
       return computeCornerAoFromVolume(
         volume,
         inVisible,

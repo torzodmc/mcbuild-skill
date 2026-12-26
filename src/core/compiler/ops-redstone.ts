@@ -2,20 +2,61 @@ import type { z } from 'zod';
 import type {
   ContainerOpSchema,
   HopperChainOpSchema,
+  RailTrackOpSchema,
   RedstoneComponentOpSchema,
   ResolvedOp,
   SignOpSchema,
   WaterStreamOpSchema,
 } from '../schema.ts';
-import type { Dir6, HorizontalDir, Vec3, VoxelVolume } from '../types.ts';
+import type { Dir6, HorizontalDir, TileEntityItem, Vec3, VoxelVolume } from '../types.ts';
 import { dirOffset, oppositeDir } from '../registry/transform.ts';
 import type { CompileContext } from './compile-context.ts';
 
 type SignOp = ResolvedOp<z.infer<typeof SignOpSchema>>;
 type ContainerOp = ResolvedOp<z.infer<typeof ContainerOpSchema>>;
 type RedstoneComponentOp = ResolvedOp<z.infer<typeof RedstoneComponentOpSchema>>;
+type RailTrackOp = ResolvedOp<z.infer<typeof RailTrackOpSchema>>;
 type HopperChainOp = ResolvedOp<z.infer<typeof HopperChainOpSchema>>;
 type WaterStreamOp = ResolvedOp<z.infer<typeof WaterStreamOpSchema>>;
+
+export function canonicalBlockEntityId(blockName: string): string {
+  const n = blockName.startsWith('minecraft:') ? blockName : `minecraft:${blockName}`;
+  if (n.endsWith('_shulker_box') || n === 'minecraft:shulker_box') return 'minecraft:shulker_box';
+  if (n === 'minecraft:spawner') return 'minecraft:mob_spawner';
+  if (n.endsWith('_hanging_sign')) return 'minecraft:hanging_sign';
+  if (n.endsWith('_sign')) return 'minecraft:sign';
+  if (n.endsWith('_banner')) return 'minecraft:banner';
+  if (n.endsWith('_bed')) return 'minecraft:bed';
+  return n;
+}
+
+export function normalizeItemStacks(
+  rawItems: Array<{ slot?: number; id: string; count: number; customName?: string }>,
+  maxSlots = 54
+): TileEntityItem[] {
+  const used = new Set<number>();
+  for (const it of rawItems) {
+    if (it.slot !== undefined) used.add(it.slot);
+  }
+  let nextSlot = 0;
+  const out: TileEntityItem[] = [];
+  for (const it of rawItems) {
+    let slot = it.slot;
+    if (slot === undefined) {
+      while (used.has(nextSlot) && nextSlot < maxSlots) nextSlot++;
+      slot = Math.min(nextSlot, maxSlots - 1);
+      used.add(slot);
+      nextSlot++;
+    }
+    out.push({
+      slot,
+      id: it.id.startsWith('minecraft:') ? it.id : `minecraft:${it.id}`,
+      count: it.count,
+      ...(it.customName ? { customName: it.customName } : {}),
+    });
+  }
+  return out;
+}
 
 function deltaToDir6(dx: number, dy: number, dz: number): Dir6 | null {
   if (Math.abs(dx) + Math.abs(dy) + Math.abs(dz) !== 1) return null;
@@ -90,8 +131,8 @@ export function executeContainerOp(
   if (placed) {
     const placedState = grid.get(x, y, z);
     grid.setTileEntity([x, y, z], {
-      id: placedState.name,
-      items: op.items.map((it) => ({ ...it })),
+      id: canonicalBlockEntityId(placedState.name),
+      items: normalizeItemStacks(op.items),
     });
   }
 }
@@ -188,7 +229,7 @@ export function executeRedstoneComponentOp(
     case 'dispenser':
     case 'dropper': {
       const facing: Dir6 = op.firesTo ?? op.pushesTo ?? op.signalDir ?? 'north';
-      ctx.placeSpec(
+      const placed = ctx.placeSpec(
         grid,
         x,
         y,
@@ -200,12 +241,18 @@ export function executeRedstoneComponentOp(
         ['facing'],
         `redstone_component(${op.kind})`
       );
+      if (placed && op.items && op.items.length > 0) {
+        grid.setTileEntity([x, y, z], {
+          id: `minecraft:${op.kind}`,
+          items: normalizeItemStacks(op.items, 9),
+        });
+      }
       break;
     }
 
     case 'hopper': {
       const facing = op.outputsTo ?? 'down';
-      ctx.placeSpec(
+      const placed = ctx.placeSpec(
         grid,
         x,
         y,
@@ -217,6 +264,12 @@ export function executeRedstoneComponentOp(
         ['facing'],
         'redstone_component(hopper)'
       );
+      if (placed && op.items && op.items.length > 0) {
+        grid.setTileEntity([x, y, z], {
+          id: 'minecraft:hopper',
+          items: normalizeItemStacks(op.items, 5),
+        });
+      }
       break;
     }
 
@@ -224,7 +277,7 @@ export function executeRedstoneComponentOp(
       const front: Dir6 = op.firesTo ?? op.pushesTo ?? 'north';
       const orientation =
         front === 'up' ? 'up_north' : front === 'down' ? 'down_north' : `${front}_up`;
-      ctx.placeSpec(
+      const placed = ctx.placeSpec(
         grid,
         x,
         y,
@@ -236,10 +289,23 @@ export function executeRedstoneComponentOp(
         ['orientation'],
         'redstone_component(crafter)'
       );
+      if (placed && ((op.items && op.items.length > 0) || (op.disabledSlots && op.disabledSlots.length > 0))) {
+        grid.setTileEntity([x, y, z], {
+          id: 'minecraft:crafter',
+          items: op.items ? normalizeItemStacks(op.items, 9) : [],
+          disabledSlots: op.disabledSlots ? [...op.disabledSlots] : undefined,
+        });
+      }
       break;
     }
 
     case 'copper_bulb': {
+      const props: Record<string, string> = { lit: op.lit ? 'true' : 'false' };
+      const locks = ['lit'];
+      if (op.powered !== undefined) {
+        props.powered = op.powered ? 'true' : 'false';
+        locks.push('powered');
+      }
       ctx.placeSpec(
         grid,
         x,
@@ -248,12 +314,59 @@ export function executeRedstoneComponentOp(
         'minecraft:copper_bulb',
         seed,
         op.mask,
-        { lit: op.lit ? 'true' : 'false' },
-        ['lit'],
+        props,
+        locks,
         'redstone_component(copper_bulb)'
       );
       break;
     }
+  }
+}
+
+export function executeRailTrackOp(
+  grid: VoxelVolume,
+  op: RailTrackOp,
+  ctx: CompileContext,
+  seed: number
+): void {
+  const poweredSet = new Set(op.poweredIndices ?? []);
+  const detectorSet = new Set(op.detectorIndices ?? []);
+  const activatorSet = new Set(op.activatorIndices ?? []);
+
+  for (let i = 0; i < op.path.length; i++) {
+    const [rx, ry, rz] = op.path[i];
+    if (op.supportBlock && ry > 0) {
+      ctx.placeSpec(
+        grid,
+        rx,
+        ry - 1,
+        rz,
+        op.supportBlock,
+        seed + i,
+        'only_air',
+        undefined,
+        undefined,
+        'rail_track(support)'
+      );
+    }
+    let railBlock = 'minecraft:rail';
+    if (poweredSet.has(i)) railBlock = 'minecraft:powered_rail';
+    else if (detectorSet.has(i)) railBlock = 'minecraft:detector_rail';
+    else if (activatorSet.has(i)) railBlock = 'minecraft:activator_rail';
+
+    // Leave `shape` unlocked so auto-state resolves ascending_*, straight, and curves!
+    ctx.placeSpec(
+      grid,
+      rx,
+      ry,
+      rz,
+      railBlock,
+      seed + i,
+      op.mask,
+      undefined,
+      undefined,
+      'rail_track'
+    );
   }
 }
 

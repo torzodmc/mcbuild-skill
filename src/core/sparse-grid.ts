@@ -147,11 +147,14 @@ export class SparseChunkGrid implements VoxelVolume {
       }
     }
 
+    const prevName = this.palette[oldPIdx]?.name;
     if (wasNonAir && !nowNonAir) {
       this.totalNonAir--;
       this.tileEntities.delete(this.index(ix, iy, iz));
     } else if (!wasNonAir && nowNonAir) {
       this.totalNonAir++;
+    } else if (wasNonAir && nowNonAir && prevName !== state.name) {
+      this.tileEntities.delete(this.index(ix, iy, iz));
     }
 
     return true;

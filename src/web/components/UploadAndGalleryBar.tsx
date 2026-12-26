@@ -22,16 +22,22 @@ export interface ShowcaseOption {
 
 export const SHOWCASE_SAMPLES: ShowcaseOption[] = [
   {
-    id: 'gothic-alchemist-house',
-    label: 'Gothic Alchemist House',
-    url: '/samples/gothic-alchemist-house.mcbuild.json',
-    badge: 'Architecture',
+    id: 'iron-golem-farm',
+    label: 'Iron Golem Farm (Lava Blade)',
+    url: '/samples/iron-golem-farm.mcbuild.json',
+    badge: 'Live Farm',
   },
   {
-    id: 'arcane-wizard-tower',
-    label: 'Arcane Wizard Tower',
-    url: '/samples/arcane-wizard-tower.mcbuild.json',
-    badge: 'Architecture',
+    id: 'rail-mob-pickup-grinder',
+    label: 'Sloped Rail Mob Pickup & Grinder',
+    url: '/samples/rail-mob-pickup-grinder.mcbuild.json',
+    badge: 'Rails+Mobs',
+  },
+  {
+    id: 'auto-wool-and-piston-farm',
+    label: 'Auto Wool Farm & Redstone Lab',
+    url: '/samples/auto-wool-and-piston-farm.mcbuild.json',
+    badge: 'Redstone',
   },
   {
     id: 'auto-storage-sorter-8slice',
@@ -43,7 +49,19 @@ export const SHOWCASE_SAMPLES: ShowcaseOption[] = [
     id: 'observer-sugarcane-farm',
     label: 'Observer Sugarcane Farm',
     url: '/samples/observer-sugarcane-farm.mcbuild.json',
-    badge: 'Farm',
+    badge: 'Live Farm',
+  },
+  {
+    id: 'gothic-alchemist-house',
+    label: 'Gothic Alchemist House',
+    url: '/samples/gothic-alchemist-house.mcbuild.json',
+    badge: 'Architecture',
+  },
+  {
+    id: 'arcane-wizard-tower',
+    label: 'Arcane Wizard Tower',
+    url: '/samples/arcane-wizard-tower.mcbuild.json',
+    badge: 'Architecture',
   },
 ];
 

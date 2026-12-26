@@ -1,0 +1,131 @@
+{
+  "version": "1.2",
+  "meta": {
+    "name": "Auto Wool Farm & Redstone Lab",
+    "author": "MCBuild Architect",
+    "description": "3-bay automatic Sheep Wool Farm (grass eat -> Observer -> Dispenser shears -> Hopper Minecart sucking wool THROUGH solid grass/dirt blocks -> Double Chest) paired with an interactive Copper Bulb T-Flip-Flop & Sticky Piston Slime contraption.",
+    "style": "technical_farm",
+    "mode": "hybrid",
+    "size": [15, 9, 13],
+    "front": "north",
+    "mcDataVersion": 4189
+  },
+  "palettes": {
+    "$base": "polished_deepslate",
+    "$brick": "stone_bricks"
+  },
+  "passes": [
+    {
+      "id": "1_base_and_hopper_minecart_rail",
+      "description": "Underground shuttle rail for Hopper Minecart directly beneath sheep grass blocks",
+      "ops": [
+        { "op": "plane", "from": [0, 0, 0], "to": [14, 0, 12], "block": "$base" },
+        { "op": "double_chest", "leftPos": [2, 1, 3], "facing": "north" },
+        { "op": "sign", "pos": [2, 1, 2], "block": "oak_sign", "facing": "north", "lines": ["AUTO WOOL", "STORAGE", "", ""] },
+        { "op": "redstone_component", "kind": "hopper", "pos": [3, 1, 5], "outputsTo": "north" },
+        { "op": "redstone_component", "kind": "hopper", "pos": [3, 1, 4], "outputsTo": "north" },
+        { "op": "redstone_component", "kind": "hopper", "pos": [3, 1, 3], "outputsTo": "west" },
+        { "op": "set", "pos": [4, 1, 5], "block": "polished_deepslate" },
+        { "op": "box", "from": [5, 1, 5], "to": [9, 1, 5], "block": "redstone_block" },
+        { "op": "set", "pos": [2, 2, 5], "block": "polished_deepslate" },
+        { "op": "set", "pos": [10, 2, 5], "block": "polished_deepslate" },
+        {
+          "op": "rail_track",
+          "path": [
+            [3, 2, 5],
+            [4, 2, 5],
+            [5, 2, 5],
+            [6, 2, 5],
+            [7, 2, 5],
+            [8, 2, 5],
+            [9, 2, 5]
+          ],
+          "poweredIndices": [1, 2, 3, 4, 5, 6]
+        }
+      ]
+    },
+    {
+      "id": "2_sheep_pens_observers_dispensers",
+      "description": "Grass deck with spreading neighbor grass, glass sheep pens, rear observers, and shears dispensers",
+      "ops": [
+        { "op": "plane", "from": [3, 3, 4], "to": [9, 3, 5], "block": "grass_block" },
+        { "op": "box", "from": [3, 4, 4], "to": [9, 5, 4], "block": "glass" },
+        { "op": "box", "from": [3, 4, 5], "to": [3, 5, 5], "block": "glass" },
+        { "op": "box", "from": [5, 4, 5], "to": [5, 5, 5], "block": "glass" },
+        { "op": "box", "from": [7, 4, 5], "to": [7, 5, 5], "block": "glass" },
+        { "op": "box", "from": [9, 4, 5], "to": [9, 5, 5], "block": "glass" },
+
+        { "op": "redstone_component", "kind": "observer", "pos": [4, 3, 6], "watches": "north" },
+        { "op": "redstone_component", "kind": "observer", "pos": [6, 3, 6], "watches": "north" },
+        { "op": "redstone_component", "kind": "observer", "pos": [8, 3, 6], "watches": "north" },
+
+        { "op": "set", "pos": [4, 3, 7], "block": "$brick" },
+        { "op": "set", "pos": [6, 3, 7], "block": "$brick" },
+        { "op": "set", "pos": [8, 3, 7], "block": "$brick" },
+        { "op": "set", "pos": [4, 4, 7], "block": "redstone_wire" },
+        { "op": "set", "pos": [6, 4, 7], "block": "redstone_wire" },
+        { "op": "set", "pos": [8, 4, 7], "block": "redstone_wire" },
+
+        {
+          "op": "redstone_component",
+          "kind": "dispenser",
+          "pos": [4, 4, 6],
+          "firesTo": "north",
+          "items": [{ "item": "shears", "count": 1 }]
+        },
+        {
+          "op": "redstone_component",
+          "kind": "dispenser",
+          "pos": [6, 4, 6],
+          "firesTo": "north",
+          "items": [{ "item": "shears", "count": 1 }]
+        },
+        {
+          "op": "redstone_component",
+          "kind": "dispenser",
+          "pos": [8, 4, 6],
+          "firesTo": "north",
+          "items": [{ "item": "shears", "count": 1 }]
+        },
+        { "op": "set", "pos": [3, 6, 4], "block": "lantern[hanging=false]" },
+        { "op": "set", "pos": [9, 6, 4], "block": "lantern[hanging=false]" }
+      ]
+    },
+    {
+      "id": "3_interactive_redstone_lab",
+      "description": "Clickable Copper Bulb T-Flip-Flop + Comparator Lamp AND Sticky Piston Slime pusher",
+      "ops": [
+        { "op": "box", "from": [2, 1, 9], "to": [12, 1, 11], "block": "$brick" },
+        { "op": "set", "pos": [3, 2, 10], "block": "lever[face=floor,facing=east,powered=false]" },
+        { "op": "set", "pos": [4, 2, 10], "block": "redstone_wire" },
+        { "op": "redstone_component", "kind": "copper_bulb", "pos": [5, 2, 10], "lit": false },
+        { "op": "redstone_component", "kind": "comparator", "pos": [6, 2, 10], "readsFrom": "west", "mode": "compare" },
+        { "op": "set", "pos": [7, 2, 10], "block": "redstone_lamp[lit=false]" },
+
+        { "op": "set", "pos": [9, 2, 10], "block": "stone_button[face=floor,facing=east,powered=false]" },
+        { "op": "redstone_component", "kind": "sticky_piston", "pos": [10, 2, 10], "pushesTo": "east" },
+        { "op": "set", "pos": [11, 2, 10], "block": "slime_block" },
+        { "op": "set", "pos": [11, 3, 10], "block": "gold_block" },
+        { "op": "sign", "pos": [5, 1, 8], "block": "oak_sign", "facing": "north", "lines": ["CLICK LEVER", "COPPER BULB", "", ""] },
+        { "op": "sign", "pos": [10, 1, 8], "block": "oak_sign", "facing": "north", "lines": ["CLICK BUTTON", "SLIME PISTON", "", ""] }
+      ]
+    }
+  ],
+  "simulation": {
+    "enabled": true,
+    "autoStart": true,
+    "tickRate": 20,
+    "randomTickSpeed": 85,
+    "entities": [
+      { "type": "hopper_minecart", "pos": [3.5, 2.06, 5.5], "facing": "east", "velocity": [0.22, 0, 0] },
+      { "type": "sheep", "pos": [4.5, 4, 5.5], "facing": "north", "woolColor": "white", "sheared": true },
+      { "type": "sheep", "pos": [6.5, 4, 5.5], "facing": "north", "woolColor": "cyan", "sheared": true },
+      { "type": "sheep", "pos": [8.5, 4, 5.5], "facing": "north", "woolColor": "orange", "sheared": true }
+    ],
+    "triggers": [
+      { "id": "flip_bulb_lever", "label": "Toggle Bulb Lever", "action": "toggle_lever", "pos": [3, 2, 10] },
+      { "id": "push_piston_btn", "label": "Fire Slime Piston", "action": "pulse_button", "pos": [9, 2, 10] },
+      { "id": "regrow_grass", "label": "Spread Grass", "action": "grow_crops" }
+    ]
+  }
+}

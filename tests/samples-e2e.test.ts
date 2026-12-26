@@ -25,6 +25,9 @@ const SAMPLE_FILES = [
   'public/samples/arcane-wizard-tower.mcbuild.json',
   'public/samples/auto-storage-sorter-8slice.mcbuild.json',
   'public/samples/observer-sugarcane-farm.mcbuild.json',
+  'public/samples/iron-golem-farm.mcbuild.json',
+  'public/samples/rail-mob-pickup-grinder.mcbuild.json',
+  'public/samples/auto-wool-and-piston-farm.mcbuild.json',
 ];
 
 describe('Showcase Builds E2E Verification', () => {

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cross-platform installer for MCBuild & MCBuild-Large Antigravity skills (zero .bat dependencies)."""
+"""Cross-platform installer for MCBuild, MCBuild-Large & MCBuild-Redstone Antigravity skills (zero .bat dependencies)."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ def run_npm(args: list[str], cwd: Path) -> int:
 def main() -> int:
     script_dir = Path(__file__).resolve().parent
     repo_root = script_dir.parent if (script_dir.parent / "package.json").is_file() else script_dir
-    print(f"Installing /mcbuild and /mcbuild-large skills from {repo_root}...")
+    print(f"Installing /mcbuild, /mcbuild-large, and /mcbuild-redstone skills from {repo_root}...")
 
     if not (repo_root / "node_modules").exists():
         print("node_modules not found; running npm install...")
@@ -36,7 +36,7 @@ def main() -> int:
         print("Skill installation failed.", file=sys.stderr)
         return rc
 
-    print("\nDone! Start a new Antigravity chat and invoke /mcbuild or /mcbuild-large.")
+    print("\nDone! Start a new Antigravity chat and invoke /mcbuild, /mcbuild-large, or /mcbuild-redstone.")
     return 0
 
 

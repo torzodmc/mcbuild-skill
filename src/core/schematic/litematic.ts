@@ -44,14 +44,34 @@ function tileEntityToNbt(te: TileEntityData): NbtCompoundTag {
   if (te.items && te.items.length > 0) {
     obj.Items = nbtList(
       NbtTagType.Compound,
-      te.items.map((it) =>
-        nbtCompound({
+      te.items.map((it) => {
+        const itemFields: Record<string, NbtTag> = {
           Slot: nbtByte(it.slot),
           id: nbtString(it.id.startsWith('minecraft:') ? it.id : `minecraft:${it.id}`),
           count: nbtInt(it.count),
-        })
-      )
+        };
+        if (it.customName) {
+          itemFields.components = nbtCompound({
+            'minecraft:custom_name': nbtString(JSON.stringify(it.customName)),
+          });
+        }
+        return nbtCompound(itemFields);
+      })
     );
+  }
+
+  if (te.disabledSlots && te.disabledSlots.length > 0) {
+    obj.disabled_slots = nbtList(
+      NbtTagType.Int,
+      te.disabledSlots.map((s) => nbtInt(s))
+    );
+  }
+
+  if (te.spawnerMob) {
+    const mobId = te.spawnerMob.startsWith('minecraft:') ? te.spawnerMob : `minecraft:${te.spawnerMob}`;
+    obj.SpawnData = nbtCompound({
+      entity: nbtCompound({ id: nbtString(mobId) }),
+    });
   }
 
   return nbtCompound(obj);
@@ -98,7 +118,32 @@ function nbtToTileEntity(
           : iv.Count?.type === NbtTagType.Byte
             ? iv.Count.value
             : 1;
-      if (itemId) te.items.push({ slot, id: itemId, count });
+      let customName: string | undefined;
+      if (iv.components?.type === NbtTagType.Compound) {
+        const cn = iv.components.value['minecraft:custom_name'];
+        if (cn?.type === NbtTagType.String) {
+          try {
+            const parsed = JSON.parse(cn.value);
+            customName = typeof parsed === 'string' ? parsed : parsed?.text ?? cn.value;
+          } catch {
+            customName = cn.value;
+          }
+        }
+      }
+      if (itemId) te.items.push({ slot, id: itemId, count, ...(customName ? { customName } : {}) });
+    }
+  }
+
+  if (v.disabled_slots?.type === NbtTagType.List) {
+    te.disabledSlots = v.disabled_slots.value
+      .filter((t) => t.type === NbtTagType.Int)
+      .map((t) => (t as { type: NbtTagType.Int; value: number }).value);
+  }
+
+  if (v.SpawnData?.type === NbtTagType.Compound) {
+    const ent = v.SpawnData.value.entity;
+    if (ent?.type === NbtTagType.Compound && ent.value.id?.type === NbtTagType.String) {
+      te.spawnerMob = ent.value.id.value.replace(/^minecraft:/, '');
     }
   }
 

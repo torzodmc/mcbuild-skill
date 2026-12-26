@@ -240,20 +240,28 @@ export const BedOpSchema = z.object({
   ...BaseOpFields,
 });
 
+export const ItemStackSchema = z
+  .object({
+    slot: z.number().int().min(0).max(53).optional(),
+    item: z.string().min(1).optional(),
+    id: z.string().min(1).optional(),
+    count: z.number().int().min(1).max(64).default(1),
+    customName: z.string().min(1).optional(),
+  })
+  .refine((v) => Boolean(v.item || v.id), {
+    message: 'Item stack must specify "item" (or legacy "id")',
+  })
+  .transform(({ item, id, ...rest }) => ({
+    ...rest,
+    id: (item ?? id)!,
+  }));
+
 export const DoubleChestOpSchema = z.object({
   op: z.literal('double_chest'),
   leftPos: Vec3ExprSchema,
   facing: HorizontalDirSchema,
   trapped: z.boolean().default(false),
-  items: z
-    .array(
-      z.object({
-        slot: z.number().int().min(0).max(53),
-        id: z.string().min(1),
-        count: z.number().int().min(1).max(64).default(1),
-      })
-    )
-    .optional(),
+  items: z.array(ItemStackSchema).optional(),
   ...BaseOpFields,
 });
 
@@ -272,13 +280,7 @@ export const ContainerOpSchema = z.object({
   pos: Vec3ExprSchema,
   block: z.string().min(1),
   facing: Dir6Schema.optional(),
-  items: z.array(
-    z.object({
-      slot: z.number().int().min(0).max(53),
-      id: z.string().min(1),
-      count: z.number().int().min(1).max(64).default(1),
-    })
-  ),
+  items: z.array(ItemStackSchema),
   ...BaseOpFields,
 });
 
@@ -307,6 +309,19 @@ export const RedstoneComponentOpSchema = z.object({
   firesTo: Dir6Schema.optional(),
   outputsTo: z.enum(['down', 'north', 'south', 'east', 'west']).optional(),
   lit: z.boolean().optional(),
+  powered: z.boolean().optional(),
+  items: z.array(ItemStackSchema).optional(),
+  disabledSlots: z.array(z.number().int().min(0).max(8)).optional(),
+  ...BaseOpFields,
+});
+
+export const RailTrackOpSchema = z.object({
+  op: z.literal('rail_track'),
+  path: z.array(Vec3ExprSchema).min(1),
+  poweredIndices: z.array(z.number().int().min(0)).optional(),
+  detectorIndices: z.array(z.number().int().min(0)).optional(),
+  activatorIndices: z.array(z.number().int().min(0)).optional(),
+  supportBlock: BlockSpecSchema.optional(),
   ...BaseOpFields,
 });
 
@@ -433,6 +448,7 @@ export type BuildOp =
   | z.infer<typeof SignOpSchema>
   | z.infer<typeof ContainerOpSchema>
   | z.infer<typeof RedstoneComponentOpSchema>
+  | z.infer<typeof RailTrackOpSchema>
   | z.infer<typeof HopperChainOpSchema>
   | z.infer<typeof WaterStreamOpSchema>
   | z.infer<typeof PlaceOpSchema>
@@ -512,6 +528,7 @@ export const BuildOpSchema: z.ZodType<BuildOp, z.ZodTypeDef, unknown> = z.discri
   SignOpSchema,
   ContainerOpSchema,
   RedstoneComponentOpSchema,
+  RailTrackOpSchema,
   HopperChainOpSchema,
   WaterStreamOpSchema,
   PlaceOpSchema,
@@ -662,8 +679,112 @@ export const AreaBlueprintSchema = z.object({
   passes: z.array(BuildPassSchema).min(1),
 });
 
+export const BlockEntityEntrySchema = z
+  .object({
+    pos: Vec3ExprSchema,
+    items: z.array(ItemStackSchema).optional(),
+    signLines: z.array(z.string()).max(4).optional(),
+    signText: z.array(z.string()).max(4).optional(),
+    spawnerMob: z.string().min(1).optional(),
+    crafterDisabledSlots: z.array(z.number().int().min(0).max(8)).optional(),
+    lecternPage: z.number().int().min(0).optional(),
+    jukeboxRecord: z.string().min(1).optional(),
+    comparatorSignal: z.number().int().min(0).max(15).optional(),
+  })
+  .transform(({ signText, signLines, ...rest }) => ({
+    ...rest,
+    ...(signLines ?? signText ? { signLines: signLines ?? signText } : {}),
+  }));
+
+export const SimMobTypeSchema = z.enum([
+  'zombie',
+  'skeleton',
+  'creeper',
+  'spider',
+  'witch',
+  'enderman',
+  'iron_golem',
+  'villager',
+  'chicken',
+  'cow',
+  'sheep',
+  'pig',
+  'slime',
+  'zombified_piglin',
+  'blaze',
+  'wither_skeleton',
+  'guardian',
+  'drowned',
+  'cat',
+  'snow_golem',
+  'endermite',
+]);
+
+export const SimEntityTypeSchema = z.union([
+  SimMobTypeSchema,
+  z.enum(['minecart', 'hopper_minecart', 'chest_minecart', 'tnt_minecart', 'item']),
+]);
+
+export const SimSpawnerSchema = z.object({
+  id: z.string().min(1),
+  type: z.enum(['point', 'zone', 'dark_room', 'villager_golem', 'cage']).default('point'),
+  mob: z.union([SimMobTypeSchema, z.array(SimMobTypeSchema).min(1)]).default('zombie'),
+  pos: Vec3ExprSchema.optional(),
+  from: Vec3ExprSchema.optional(),
+  to: Vec3ExprSchema.optional(),
+  intervalTicks: z.number().int().min(1).max(24000).default(60),
+  count: z.number().int().min(1).max(16).default(1),
+  maxNearby: z.number().int().min(1).max(128).default(16),
+  baby: z.boolean().optional(),
+  woolColor: z.string().optional(),
+  lightMax: z.number().int().min(0).max(15).optional(),
+  requireSolidFloor: z.boolean().optional(),
+  enabled: z.boolean().default(true),
+});
+
+export const SimInitialEntitySchema = z.object({
+  id: z.string().min(1).optional(),
+  type: SimEntityTypeSchema,
+  pos: z.tuple([NumExprSchema, NumExprSchema, NumExprSchema]),
+  facing: HorizontalDirSchema.optional(),
+  velocity: z.tuple([z.number(), z.number(), z.number()]).optional(),
+  baby: z.boolean().optional(),
+  woolColor: z.string().optional(),
+  sheared: z.boolean().optional(),
+  sitting: z.boolean().optional(),
+  inMinecart: z.boolean().optional(),
+  nameTag: z.string().optional(),
+  slimeSize: z.union([z.literal(1), z.literal(2), z.literal(4)]).optional(),
+  item: z.string().min(1).optional(),
+  count: z.number().int().min(1).max(64).optional(),
+  items: z.array(ItemStackSchema).optional(),
+});
+
+export const SimTriggerSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  action: z.enum(['pulse_button', 'toggle_lever', 'inject_items', 'trigger_spawner', 'grow_crops']),
+  pos: Vec3ExprSchema.optional(),
+  items: z.array(ItemStackSchema).optional(),
+  spawnerId: z.string().optional(),
+});
+
+export const SimulationConfigSchema = z.object({
+  enabled: z.boolean().default(true),
+  autoStart: z.boolean().default(false),
+  tickRate: z.number().min(1).max(100).default(20),
+  randomTickSpeed: z.number().int().min(0).max(300).default(30),
+  mobGriefing: z.boolean().default(true),
+  dayTime: z.number().int().min(0).max(24000).default(6000),
+  dimension: z.enum(['overworld', 'nether', 'end']).default('overworld'),
+  maxEntities: z.number().int().min(1).max(500).default(120),
+  spawners: z.array(SimSpawnerSchema).default([]),
+  entities: z.array(SimInitialEntitySchema).default([]),
+  triggers: z.array(SimTriggerSchema).default([]),
+});
+
 export const BuildBlueprintSchema = z.object({
-  version: z.enum(['1.0', '1.1']).default('1.0'),
+  version: z.enum(['1.0', '1.1', '1.2']).default('1.0'),
   meta: z.object({
     name: z.string().min(1),
     author: z.string().default('MCBuild Architect'),
@@ -684,6 +805,9 @@ export const BuildBlueprintSchema = z.object({
   palettes: z.record(z.string(), BlockSpecSchema).default({}),
   components: z.record(z.string(), ComponentDefSchema).default({}),
   passes: z.array(BuildPassSchema).min(1),
+  blockEntities: z.array(BlockEntityEntrySchema).optional(),
+  containers: z.array(BlockEntityEntrySchema).optional(),
+  simulation: SimulationConfigSchema.optional(),
 });
 
 export type ZoneOpeningDef = z.infer<typeof ZoneOpeningSchema>;

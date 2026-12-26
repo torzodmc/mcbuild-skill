@@ -248,6 +248,18 @@ export function transformBlockState(
     if (isRail && 'shape' in props) {
       props.shape = mirrorRailShape(props.shape, mirror);
     }
+    if ('orientation' in props) {
+      const parts = props.orientation.split('_');
+      if (parts.length === 2) {
+        const newFront = HORIZONTAL_SET.has(parts[0])
+          ? mirrorHorizontalProperty(parts[0], mirror)
+          : parts[0];
+        const newTop = HORIZONTAL_SET.has(parts[1])
+          ? mirrorHorizontalProperty(parts[1], mirror)
+          : parts[1];
+        props.orientation = `${newFront}_${newTop}`;
+      }
+    }
     if ('rotation' in props) {
       const rot = parseInt(props.rotation, 10);
       if (!Number.isNaN(rot)) {

@@ -43,7 +43,9 @@ This builds:
 ```bash
 python3 mcbuild-skill/tools/stitch_to_html.py "<slug>.mcbuild.json"
 ```
-This validates JSON structure, bundles any optional `areaFiles`, and immediately produces the self-contained clickable offline **`view_<slug>.html`** (with WebGL shaders, Orbit/Fly/Walk, Rooms switcher, and `.litematic`/`.schem`/`.nbt` export!).
+This **validates & compiles the full blueprint first** (schema, enums, `$var` expressions, `$palette` / `component` / `zone` references, optional `areaFiles`, and every Minecraft 1.21.4 block ID & blockstate property).
+- **If ANY compilation error exists**, `stitch_to_html.py` **writes NO HTML file**, prints the exact errors to stderr, and exits with code `1` — read every error, fix the JSON, and re-run until it succeeds!
+- **When validation passes**, it outputs the self-contained clickable offline **`view_<slug>.html`** (with WebGL shaders, Live 20 TPS Sim, Orbit/Fly/Walk, Rooms switcher, and `.litematic`/`.schem`/`.nbt` export!).
 
 ### Path C — Offline / No-Shell Fallback
 If your environment has no git/internet/shell, output **one** valid `.mcbuild.json` (`v1.1`) JSON file directly and give the user the 1-line command to generate the viewer locally:

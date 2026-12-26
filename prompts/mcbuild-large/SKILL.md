@@ -39,7 +39,9 @@ Both `mcbuild-skill/tools/stitch_to_html.py` and `mcbuild-skill/tools/standalone
 ```bash
 python3 mcbuild-skill/tools/stitch_to_html.py "<project-dir>/<slug>.mcassembly.json"
 ```
-It handles nested `modules/` or flat same-folder layouts automatically, bundles every module + optional `areaFiles`, verifies zero missing files, and outputs one clickable offline **`view_<slug>.html`** (with WebGL shaders, Wing Switcher, Orbit/Fly/Walk, Y-Slice, and `.litematic`/`.schem`/`.nbt` export!).
+It handles nested `modules/` or flat same-folder layouts automatically, bundles every module + optional `areaFiles`, and **validates & compiles the master assembly and every single module first** (schema, enums, `$var` expressions, `$palette` / `component` / `zone` / `module` references, and all Minecraft 1.21.4 block IDs & blockstate properties).
+- **If ANY compilation error exists**, `stitch_to_html.py` **writes NO HTML file**, prints the exact file + JSON path errors to stderr, and exits with code `1` — fix every reported error in the JSON file(s) and re-run until it succeeds!
+- **When validation passes**, it outputs one clickable offline **`view_<slug>.html`** (with WebGL shaders, Wing Switcher, Orbit/Fly/Walk, Y-Slice, and `.litematic`/`.schem`/`.nbt` export!).
 
 ### Path C — Without Cloning the Full Repo
 - Download only `stitch_to_html.py`:

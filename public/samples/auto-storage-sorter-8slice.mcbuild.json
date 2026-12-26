@@ -1,12 +1,12 @@
 {
-  "version": "1.0",
+  "version": "1.2",
   "meta": {
     "name": "8-Slice Overflow-Proof Item Sorter",
     "author": "MCBuild Architect",
-    "description": "Tileable 8-slice ImpulseSV item sorter hall with locked filter hoppers, comparators, repeaters, top input hopper feed line, and overflow chest.",
+    "description": "True 3-dust overflow-proof ImpulseSV 8-slice item sorter with 8 unique item filters (41+1+1+1+1), locked hoppers, comparators, repeaters, top input bus, overflow chest, and live item sorting simulation.",
     "style": "technical_storage",
     "mode": "technical",
-    "size": [14, 9, 11],
+    "size": [14, 9, 12],
     "front": "north",
     "mcDataVersion": 4189
   },
@@ -16,39 +16,42 @@
   },
   "components": {
     "sorter_slice": {
-      "size": [1, 6, 7],
+      "size": [1, 6, 8],
       "ops": [
         {
           "op": "points",
           "entries": [
-            [0, 0, 2, "chest[facing=north]"],
+            [0, 0, 2, "chest[facing=north,type=single]"],
             [0, 0, 3, "$circuit_block"],
             [0, 0, 4, "$circuit_block"],
             [0, 0, 5, "$circuit_block"],
             [0, 0, 6, "$circuit_block"],
-            [0, 1, 2, "chest[facing=north]"],
-            [0, 1, 4, "$circuit_block"],
-            [0, 1, 3, "redstone_wall_torch[facing=north]"],
-            [0, 1, 6, "$circuit_block"],
-            [0, 2, 2, "chest[facing=north]"],
+            [0, 0, 7, "$circuit_block"],
+            [0, 1, 2, "chest[facing=north,type=single]"],
+            [0, 1, 4, "redstone_wall_torch[facing=north]"],
+            [0, 1, 5, "$circuit_block"],
+            [0, 1, 7, "$circuit_block"],
+            [0, 2, 2, "chest[facing=north,type=single]"],
             [0, 2, 4, "$circuit_block"],
             [0, 2, 5, "$circuit_block"],
-            [0, 2, 6, "redstone_wire"],
-            [0, 3, 5, "redstone_wire"]
+            [0, 2, 6, "$circuit_block"],
+            [0, 2, 7, "redstone_wire"],
+            [0, 3, 5, "redstone_wire"],
+            [0, 3, 6, "redstone_wire"]
           ]
         },
-        { "op": "redstone_component", "kind": "repeater", "pos": [0, 1, 5], "signalDir": "north", "delay": 1 },
+        { "op": "redstone_component", "kind": "repeater", "pos": [0, 1, 6], "signalDir": "north", "delay": 1 },
         { "op": "redstone_component", "kind": "hopper", "pos": [0, 2, 3], "outputsTo": "north" },
         {
           "op": "container",
           "pos": [0, 3, 3],
           "block": "hopper[facing=south]",
           "items": [
-            { "slot": 0, "id": "oak_planks", "count": 41 },
-            { "slot": 1, "id": "stick", "count": 1 },
-            { "slot": 2, "id": "stick", "count": 1 },
-            { "slot": 3, "id": "stick", "count": 1 },
-            { "slot": 4, "id": "stick", "count": 1 }
+            { "slot": 0, "item": "iron_ingot", "count": 41 },
+            { "slot": 1, "item": "stick", "count": 1, "customName": "Filter" },
+            { "slot": 2, "item": "stick", "count": 1, "customName": "Filter" },
+            { "slot": 3, "item": "stick", "count": 1, "customName": "Filter" },
+            { "slot": 4, "item": "stick", "count": 1, "customName": "Filter" }
           ]
         },
         { "op": "redstone_component", "kind": "comparator", "pos": [0, 3, 4], "readsFrom": "north", "mode": "compare" },
@@ -61,14 +64,14 @@
       "id": "1_hall_platform",
       "description": "Walkway platform and polished deepslate frame",
       "ops": [
-        { "op": "plane", "from": [1, 0, 0], "to": [12, 0, 9], "block": "$frame" },
+        { "op": "plane", "from": [1, 0, 0], "to": [12, 0, 10], "block": "$frame" },
         { "op": "plane", "from": [1, 0, 1], "to": [12, 0, 3], "block": "oak_planks" },
-        { "op": "box", "from": [1, 1, 0], "to": [12, 7, 9], "block": "polished_deepslate", "mode": "frame" }
+        { "op": "box", "from": [1, 1, 0], "to": [12, 7, 10], "block": "polished_deepslate", "mode": "frame" }
       ]
     },
     {
       "id": "2_sorter_slices_and_feed",
-      "description": "Tile 8 sorter slices, wire top hopper bus, and add input & overflow chests",
+      "description": "Tile 8 true 3-dust ImpulseSV sorter slices, wire top hopper bus, and add input & overflow chests",
       "ops": [
         {
           "op": "repeat",
@@ -92,10 +95,10 @@
           ],
           "into": [11, 5, 5]
         },
-        { "op": "set", "pos": [2, 6, 5], "block": "chest[facing=north]" },
-        { "op": "set", "pos": [11, 5, 5], "block": "chest[facing=north]" },
+        { "op": "set", "pos": [2, 6, 5], "block": "chest[facing=north,type=single]" },
+        { "op": "set", "pos": [11, 5, 5], "block": "chest[facing=north,type=single]" },
         { "op": "redstone_component", "kind": "hopper", "pos": [11, 4, 5], "outputsTo": "down" },
-        { "op": "set", "pos": [11, 3, 5], "block": "chest[facing=north]" },
+        { "op": "set", "pos": [11, 3, 5], "block": "chest[facing=north,type=single]" },
         { "op": "sign", "pos": [2, 6, 4], "block": "oak_sign", "facing": "north", "lines": ["INPUT", "CHEST", "", ""] },
         { "op": "sign", "pos": [11, 3, 4], "block": "oak_sign", "facing": "north", "lines": ["OVERFLOW", "CHEST", "", ""] }
       ]
@@ -104,11 +107,123 @@
       "id": "3_hall_enclosure_and_lighting",
       "description": "Walkway roof skylight and lantern lighting",
       "ops": [
-        { "op": "plane", "from": [2, 7, 1], "to": [11, 7, 8], "block": "smooth_stone_slab[type=bottom]" },
+        { "op": "plane", "from": [2, 7, 1], "to": [11, 7, 9], "block": "smooth_stone_slab[type=bottom]" },
         { "op": "plane", "from": [3, 7, 2], "to": [10, 7, 3], "block": "tinted_glass" },
         { "op": "set", "pos": [3, 6, 1], "block": "lantern[hanging=true]" },
         { "op": "set", "pos": [10, 6, 1], "block": "lantern[hanging=true]" }
       ]
     }
-  ]
+  ],
+  "blockEntities": [
+    {
+      "pos": [2, 6, 5],
+      "items": [
+        { "item": "iron_ingot", "count": 12 },
+        { "item": "gold_ingot", "count": 10 },
+        { "item": "diamond", "count": 8 },
+        { "item": "gunpowder", "count": 10 },
+        { "item": "cobblestone", "count": 8 }
+      ]
+    },
+    {
+      "pos": [3, 4, 5],
+      "items": [
+        { "slot": 0, "item": "iron_ingot", "count": 41 },
+        { "slot": 1, "item": "stick", "count": 1, "customName": "Filter" },
+        { "slot": 2, "item": "stick", "count": 1, "customName": "Filter" },
+        { "slot": 3, "item": "stick", "count": 1, "customName": "Filter" },
+        { "slot": 4, "item": "stick", "count": 1, "customName": "Filter" }
+      ]
+    },
+    {
+      "pos": [4, 4, 5],
+      "items": [
+        { "slot": 0, "item": "gold_ingot", "count": 41 },
+        { "slot": 1, "item": "stick", "count": 1, "customName": "Filter" },
+        { "slot": 2, "item": "stick", "count": 1, "customName": "Filter" },
+        { "slot": 3, "item": "stick", "count": 1, "customName": "Filter" },
+        { "slot": 4, "item": "stick", "count": 1, "customName": "Filter" }
+      ]
+    },
+    {
+      "pos": [5, 4, 5],
+      "items": [
+        { "slot": 0, "item": "diamond", "count": 41 },
+        { "slot": 1, "item": "stick", "count": 1, "customName": "Filter" },
+        { "slot": 2, "item": "stick", "count": 1, "customName": "Filter" },
+        { "slot": 3, "item": "stick", "count": 1, "customName": "Filter" },
+        { "slot": 4, "item": "stick", "count": 1, "customName": "Filter" }
+      ]
+    },
+    {
+      "pos": [6, 4, 5],
+      "items": [
+        { "slot": 0, "item": "emerald", "count": 41 },
+        { "slot": 1, "item": "stick", "count": 1, "customName": "Filter" },
+        { "slot": 2, "item": "stick", "count": 1, "customName": "Filter" },
+        { "slot": 3, "item": "stick", "count": 1, "customName": "Filter" },
+        { "slot": 4, "item": "stick", "count": 1, "customName": "Filter" }
+      ]
+    },
+    {
+      "pos": [7, 4, 5],
+      "items": [
+        { "slot": 0, "item": "redstone", "count": 41 },
+        { "slot": 1, "item": "stick", "count": 1, "customName": "Filter" },
+        { "slot": 2, "item": "stick", "count": 1, "customName": "Filter" },
+        { "slot": 3, "item": "stick", "count": 1, "customName": "Filter" },
+        { "slot": 4, "item": "stick", "count": 1, "customName": "Filter" }
+      ]
+    },
+    {
+      "pos": [8, 4, 5],
+      "items": [
+        { "slot": 0, "item": "coal", "count": 41 },
+        { "slot": 1, "item": "stick", "count": 1, "customName": "Filter" },
+        { "slot": 2, "item": "stick", "count": 1, "customName": "Filter" },
+        { "slot": 3, "item": "stick", "count": 1, "customName": "Filter" },
+        { "slot": 4, "item": "stick", "count": 1, "customName": "Filter" }
+      ]
+    },
+    {
+      "pos": [9, 4, 5],
+      "items": [
+        { "slot": 0, "item": "gunpowder", "count": 41 },
+        { "slot": 1, "item": "stick", "count": 1, "customName": "Filter" },
+        { "slot": 2, "item": "stick", "count": 1, "customName": "Filter" },
+        { "slot": 3, "item": "stick", "count": 1, "customName": "Filter" },
+        { "slot": 4, "item": "stick", "count": 1, "customName": "Filter" }
+      ]
+    },
+    {
+      "pos": [10, 4, 5],
+      "items": [
+        { "slot": 0, "item": "bone", "count": 41 },
+        { "slot": 1, "item": "stick", "count": 1, "customName": "Filter" },
+        { "slot": 2, "item": "stick", "count": 1, "customName": "Filter" },
+        { "slot": 3, "item": "stick", "count": 1, "customName": "Filter" },
+        { "slot": 4, "item": "stick", "count": 1, "customName": "Filter" }
+      ]
+    }
+  ],
+  "simulation": {
+    "enabled": true,
+    "autoStart": true,
+    "tickRate": 20,
+    "randomTickSpeed": 0,
+    "triggers": [
+      {
+        "id": "inject_loot",
+        "label": "Inject Mixed Loot",
+        "action": "inject_items",
+        "pos": [2, 6, 5],
+        "items": [
+          { "item": "iron_ingot", "count": 8 },
+          { "item": "diamond", "count": 6 },
+          { "item": "gunpowder", "count": 6 },
+          { "item": "cobblestone", "count": 4 }
+        ]
+      }
+    ]
+  }
 }

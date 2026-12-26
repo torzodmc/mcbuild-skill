@@ -232,15 +232,81 @@ function isGlassLike(name: string): boolean {
   return name === 'minecraft:glass' || name.endsWith('_stained_glass') || name === 'minecraft:tinted_glass';
 }
 
+const NON_CONDUCTOR_FULL_BLOCKS = new Set([
+  'minecraft:glass',
+  'minecraft:tinted_glass',
+  'minecraft:glowstone',
+  'minecraft:sea_lantern',
+  'minecraft:ice',
+  'minecraft:frosted_ice',
+  'minecraft:honey_block',
+  'minecraft:piston',
+  'minecraft:sticky_piston',
+  'minecraft:observer',
+  'minecraft:tnt',
+  'minecraft:redstone_block',
+  'minecraft:beacon',
+  'minecraft:spawner',
+  'minecraft:trial_spawner',
+  'minecraft:vault',
+  'minecraft:barrier',
+  'minecraft:shulker_box',
+]);
+
+/**
+ * True if a block conducts strong/weak redstone power in Java Edition 1.21.4
+ * (and cuts diagonal vertical redstone dust step-ups).
+ * Critically excludes glass, glowstone, sea_lantern, regular ice, honey_block,
+ * leaves, pistons, observers, single slabs, stairs, hoppers, chests, and TNT,
+ * while INCLUDING slime_block, packed_ice, blue_ice, target, soul_sand, mud,
+ * dispensers, droppers, crafters, furnaces, redstone_lamps, copper_bulbs, and double slabs!
+ */
+export function isRedstoneConductor(state: CanonicalBlockState): boolean {
+  const n = state.name;
+  if (!isFullSolidCube(state)) return false;
+  if (NON_CONDUCTOR_FULL_BLOCKS.has(n)) return false;
+  if (
+    n.endsWith('_stained_glass') ||
+    n.endsWith('_leaves') ||
+    n.endsWith('_shulker_box')
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export function hasSturdyTopForDust(state: CanonicalBlockState): boolean {
+  const n = state.name;
+  if (isAirName(n)) return false;
+  if (isFullSolidCube(state)) return true;
+  if (n.endsWith('_slab')) return state.properties.type === 'top' || state.properties.type === 'double';
+  if (n.endsWith('_stairs')) return state.properties.half === 'top';
+  if (n === 'minecraft:hopper') return true;
+  return false;
+}
+
+export function isRailBlockName(name: string): boolean {
+  return (
+    name === 'minecraft:rail' ||
+    name === 'minecraft:powered_rail' ||
+    name === 'minecraft:detector_rail' ||
+    name === 'minecraft:activator_rail'
+  );
+}
+
 function isRedstoneWireTarget(
   neighbor: CanonicalBlockState,
   fromDir: HorizontalDir
 ): boolean {
   const n = neighbor.name;
   if (n === 'minecraft:redstone_wire') return true;
-  if (n === 'minecraft:repeater' || n === 'minecraft:comparator') {
+  if (n === 'minecraft:repeater') {
     const f = neighbor.properties.facing;
     return f === fromDir || f === oppositeDir(fromDir);
+  }
+  if (n === 'minecraft:comparator') {
+    // Java Edition: dust redirects into ALL 4 horizontal sides of a comparator!
+    return true;
   }
   if (n === 'minecraft:observer') {
     // Observer outputs from opposite side of its lens (`facing`)
@@ -255,7 +321,14 @@ function isRedstoneWireTarget(
     n.endsWith('_button') ||
     n.endsWith('_pressure_plate') ||
     n === 'minecraft:daylight_detector' ||
-    n === 'minecraft:tripwire_hook'
+    n === 'minecraft:tripwire_hook' ||
+    n === 'minecraft:detector_rail' ||
+    n === 'minecraft:trapped_chest' ||
+    n === 'minecraft:lectern' ||
+    n === 'minecraft:sculk_sensor' ||
+    n === 'minecraft:calibrated_sculk_sensor' ||
+    n === 'minecraft:jukebox' ||
+    n === 'minecraft:lightning_rod'
   );
 }
 
@@ -349,6 +422,100 @@ function computeStairShape(grid: VoxelVolume, x: number, y: number, z: number, s
   return 'straight';
 }
 
+/**
+ * Computes vanilla Java 1.21.4 rail shape (straight, 4 curves for regular rail,
+ * and 45-degree ascending_north/south/east/west slopes when a neighboring rail
+ * sits at y+1 over a solid block!).
+ */
+export function computeRailShape(
+  grid: VoxelVolume,
+  x: number,
+  y: number,
+  z: number,
+  state: CanonicalBlockState,
+  preferAlternateCurve = false
+): string {
+  const canCurve = state.name === 'minecraft:rail';
+  const hasRailAt = (rx: number, ry: number, rz: number): boolean =>
+    grid.inBounds(rx, ry, rz) && isRailBlockName(grid.getName(rx, ry, rz));
+
+  const hasUpRail = (dir: HorizontalDir): boolean => {
+    const [dx, , dz] = dirOffset(dir);
+    return (
+      hasRailAt(x + dx, y + 1, z + dz) &&
+      grid.inBounds(x + dx, y, z + dz) &&
+      isFullSolidCube(grid.get(x + dx, y, z + dz))
+    );
+  };
+  const hasAnyRail = (dir: HorizontalDir): boolean => {
+    const [dx, , dz] = dirOffset(dir);
+    return (
+      hasUpRail(dir) ||
+      hasRailAt(x + dx, y, z + dz) ||
+      hasRailAt(x + dx, y - 1, z + dz)
+    );
+  };
+
+  const n = hasAnyRail('north');
+  const s = hasAnyRail('south');
+  const e = hasAnyRail('east');
+  const w = hasAnyRail('west');
+
+  const upN = hasUpRail('north');
+  const upS = hasUpRail('south');
+  const upE = hasUpRail('east');
+  const upW = hasUpRail('west');
+
+  // Direct ascending slope priority when aligned along that axis
+  if (upE && !upW && !n && !s) return 'ascending_east';
+  if (upW && !upE && !n && !s) return 'ascending_west';
+  if (upN && !upS && !e && !w) return 'ascending_north';
+  if (upS && !upN && !e && !w) return 'ascending_south';
+
+  // Straight along an axis with ascending ramp at one end
+  if ((e || w) && !(n || s)) {
+    if (upE) return 'ascending_east';
+    if (upW) return 'ascending_west';
+    return 'east_west';
+  }
+  if ((n || s) && !(e || w)) {
+    if (upN) return 'ascending_north';
+    if (upS) return 'ascending_south';
+    return 'north_south';
+  }
+
+  // Curves & T-junctions (regular minecraft:rail ONLY; powered/detector/activator stay straight!)
+  if (canCurve) {
+    const count = (n ? 1 : 0) + (s ? 1 : 0) + (e ? 1 : 0) + (w ? 1 : 0);
+    if (count === 2) {
+      if (s && e) return 'south_east';
+      if (s && w) return 'south_west';
+      if (n && w) return 'north_west';
+      if (n && e) return 'north_east';
+    } else if (count >= 3) {
+      // T-junction: vanilla South-East priority, toggled by redstone power (preferAlternateCurve)
+      if (!n) return preferAlternateCurve ? 'south_west' : 'south_east';
+      if (!s) return preferAlternateCurve ? 'north_west' : 'north_east';
+      if (!e) return preferAlternateCurve ? 'north_west' : 'south_west';
+      if (!w) return preferAlternateCurve ? 'north_east' : 'south_east';
+      return preferAlternateCurve ? 'north_west' : 'south_east';
+    }
+  } else {
+    // Non-curving rail with perpendicular neighbors: prefer axis that has an ascending slope or two ends
+    if (upE) return 'ascending_east';
+    if (upW) return 'ascending_west';
+    if (upN) return 'ascending_north';
+    if (upS) return 'ascending_south';
+    if (e && w) return 'east_west';
+    if (n && s) return 'north_south';
+    if (e || w) return 'east_west';
+    if (n || s) return 'north_south';
+  }
+
+  // Isolated rail: keep existing shape if valid
+  return state.properties.shape || 'north_south';
+}
+
 function resolveAutoStateAt(
   target: VoxelVolume,
   lookup: VoxelVolume,
@@ -413,9 +580,40 @@ function resolveAutoStateAt(
   } else if (state.name.endsWith('_stairs')) {
     const shape = computeStairShape(lookup, x, y, z, state);
     setIfUnlocked('shape', shape);
+  } else if (isRailBlockName(state.name)) {
+    const shape = computeRailShape(lookup, x, y, z, state);
+    setIfUnlocked('shape', shape);
+  } else if (state.name === 'minecraft:chest' || state.name === 'minecraft:trapped_chest') {
+    // Auto-merge adjacent unlocked chests with identical facing and type
+    if (!locks?.has('type')) {
+      const facing = (state.properties.facing ?? 'north') as HorizontalDir;
+      const rightDir = rotateHorizontalDir(facing, 1); // CW from facing = right neighbor
+      const leftDir = rotateHorizontalDir(facing, 3); // CCW from facing = left neighbor
+      const [rx, , rz] = dirOffset(rightDir);
+      const [lx, , lz] = dirOffset(leftDir);
+      const rNb = lookup.inBounds(x + rx, y, z + rz) ? lookup.get(x + rx, y, z + rz) : null;
+      const lNb = lookup.inBounds(x + lx, y, z + lz) ? lookup.get(x + lx, y, z + lz) : null;
+      const matchRight = rNb && rNb.name === state.name && rNb.properties.facing === facing;
+      const matchLeft = lNb && lNb.name === state.name && lNb.properties.facing === facing;
+      if (matchRight && !matchLeft) {
+        setIfUnlocked('type', 'left');
+      } else if (matchLeft && !matchRight) {
+        setIfUnlocked('type', 'right');
+      } else if (!matchLeft && !matchRight) {
+        setIfUnlocked('type', 'single');
+      }
+    }
   } else if (state.name === 'minecraft:redstone_wire') {
     const above = lookup.get(x, y + 1, z);
-    const aboveBlocksStepUp = isFullSolidCube(above);
+    // Java Edition: only redstone CONDUCTORS cut diagonal step-up connections (glass/glowstone/slabs do NOT!)
+    const aboveCutsWire = isRedstoneConductor(above);
+
+    const rawConn: Record<HorizontalDir, 'none' | 'side' | 'up'> = {
+      north: 'none',
+      east: 'none',
+      south: 'none',
+      west: 'none',
+    };
 
     for (const dir of HORIZONTAL_DIRS) {
       const [dx, , dz] = dirOffset(dir);
@@ -423,15 +621,36 @@ function resolveAutoStateAt(
       const sideUp = lookup.get(x + dx, y + 1, z + dz);
       const sideDown = lookup.get(x + dx, y - 1, z + dz);
 
-      if (!aboveBlocksStepUp && isFullSolidCube(side) && sideUp.name === 'minecraft:redstone_wire') {
-        setIfUnlocked(dir, 'up');
+      if (!aboveCutsWire && hasSturdyTopForDust(side) && sideUp.name === 'minecraft:redstone_wire') {
+        rawConn[dir] = 'up';
       } else if (isRedstoneWireTarget(side, dir)) {
-        setIfUnlocked(dir, 'side');
-      } else if (!isFullSolidCube(side) && sideDown.name === 'minecraft:redstone_wire') {
-        setIfUnlocked(dir, 'side');
+        rawConn[dir] = 'side';
+      } else if (!isRedstoneConductor(side) && sideDown.name === 'minecraft:redstone_wire') {
+        rawConn[dir] = 'side';
       } else {
-        setIfUnlocked(dir, 'none');
+        rawConn[dir] = 'none';
       }
+    }
+
+    // Java 1.16+ wire shape rules:
+    // - 1 connection -> extend opposite side to 'side' (straight line across block)
+    // - 0 connections -> default to cross (all 4 = 'side') unless explicitly locked
+    const connectedDirs = HORIZONTAL_DIRS.filter((d) => rawConn[d] !== 'none');
+    if (connectedDirs.length === 1) {
+      const opp = oppositeDir(connectedDirs[0]);
+      if (rawConn[opp] === 'none') rawConn[opp] = 'side';
+    } else if (connectedDirs.length === 0) {
+      const anyLocked = HORIZONTAL_DIRS.some((d) => locks?.has(d));
+      if (!anyLocked) {
+        rawConn.north = 'side';
+        rawConn.east = 'side';
+        rawConn.south = 'side';
+        rawConn.west = 'side';
+      }
+    }
+
+    for (const dir of HORIZONTAL_DIRS) {
+      setIfUnlocked(dir, rawConn[dir]);
     }
   }
 
@@ -451,8 +670,24 @@ function resolveAutoStateAt(
 }
 
 /**
+ * Live single-coordinate auto-state update for simulation ticks (rails, wire, fences, stairs, chests).
+ */
+export function resolveAutoStateAtCoord(
+  grid: VoxelVolume,
+  x: number,
+  y: number,
+  z: number,
+  registry: BlockRegistry
+): void {
+  if (!grid.inBounds(x, y, z)) return;
+  const st = grid.get(x, y, z);
+  if (isAirName(st.name)) return;
+  resolveAutoStateAt(grid, grid, x, y, z, st, grid.index(x, y, z), new Map(), registry);
+}
+
+/**
  * Post-compilation pass that computes vanilla Minecraft neighbor-dependent states
- * (fences, iron bars, glass panes, walls, corner stairs, redstone wire connections)
+ * (fences, iron bars, glass panes, walls, corner stairs, rails, double chests, redstone wire)
  * while strictly respecting any property keys explicitly set by the author.
  */
 export function resolveAutoStates(
