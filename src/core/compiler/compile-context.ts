@@ -36,6 +36,8 @@ export class CompileContext {
   vars: Record<string, number> = {};
   /** Local coordinate origin added by enclosing in_zone op */
   originOffset: Vec3 = [0, 0, 0];
+  /** Active zone name when executing inside an in_zone block */
+  activeZoneName: string | null = null;
   /** Optional world-coordinate clip box enforced inside boundary-locked in_zone/area blocks */
   activeClip: ActiveClipBox | null = null;
   /** Optional snapshot of structural shell/partition voxels locked against accidental overwrite */

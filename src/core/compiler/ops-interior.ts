@@ -1,25 +1,55 @@
 import type { z } from 'zod';
+import { evalIntExpr } from '../expr.ts';
 import type {
   BuildOp,
   ComponentDef,
   LayersOpSchema,
+  PlaceInZoneOpSchema,
   ResolvedOp,
+  ZoneAnchorSchema,
 } from '../schema.ts';
 import type {
   HorizontalDir,
   MirrorAxis,
+  ResolvedZone,
   Rotation,
   Vec3,
   VoxelVolume,
 } from '../types.ts';
 import {
+  dirOffset,
+  oppositeDir,
+  rotateHorizontalDir,
   transformBlockState,
   transformCoord,
+  transformSize,
 } from '../registry/transform.ts';
-import { AIR_STATE } from '../voxel-grid.ts';
+import { AIR_STATE, isAirName } from '../voxel-grid.ts';
 import type { CompileContext } from './compile-context.ts';
+import { executePlaceOp, type OpRunnerFn } from './ops-composition.ts';
 
 type LayersOp = ResolvedOp<z.infer<typeof LayersOpSchema>>;
+type PlaceInZoneOpRaw = z.infer<typeof PlaceInZoneOpSchema>;
+export type ZoneAnchor = z.infer<typeof ZoneAnchorSchema>;
+
+export function isWindowBlockName(name: string): boolean {
+  return (
+    name === 'minecraft:glass' ||
+    name === 'minecraft:tinted_glass' ||
+    name.endsWith('_stained_glass') ||
+    name === 'minecraft:glass_pane' ||
+    name.endsWith('_stained_glass_pane') ||
+    name === 'minecraft:iron_bars'
+  );
+}
+
+export function isDoorOrOpeningBlockName(name: string): boolean {
+  return name.endsWith('_door') || name.endsWith('_fence_gate');
+}
+
+export function isStairBlockName(name: string): boolean {
+  return name.endsWith('_stairs');
+}
 
 export function computeLayersSize(layers: ReadonlyArray<ReadonlyArray<string>>): Vec3 {
   const sy = Math.max(1, layers.length);
@@ -110,5 +140,521 @@ export function executeLayersOp(
         ctx.placeState(grid, wx, wy, wz, transformed, op.mask, parsed.explicitKeys, 'layers');
       }
     }
+  }
+}
+
+export interface WallFeatureSpan {
+  start: number;
+  end: number;
+  kind: 'solid' | 'window' | 'opening';
+}
+
+export interface ZoneWallAnalysis {
+  side: HorizontalDir;
+  /** World X (east/west) or Z (north/south) coordinate of the wall plane */
+  wallCoord: number;
+  /** World X or Z coordinate immediately inside the room adjacent to this wall */
+  innerCoord: number;
+  hasShellWall: boolean;
+  /** Keys are `"x,z"` for interior floor cells directly adjacent to a window on this wall */
+  windowInteriorKeys: Set<string>;
+  /** Keys are `"x,z"` for interior floor cells directly adjacent to a door/opening on this wall */
+  openingInteriorKeys: Set<string>;
+  spans: WallFeatureSpan[];
+}
+
+export interface ZoneShellAnalysis {
+  zone: ResolvedZone;
+  floorY: number;
+  innerMinX: number;
+  innerMaxX: number;
+  innerMinZ: number;
+  innerMaxZ: number;
+  minCeilY: number;
+  maxCeilY: number;
+  walls: Record<HorizontalDir, ZoneWallAnalysis>;
+  /** World-space `"x,z"` cells immediately in front of any window */
+  windowAdjKeys: Set<string>;
+  /** World-space `"x,z"` cells forming doorways or 2-block doorway aprons */
+  openingApronKeys: Set<string>;
+  /** World-space `"x,z"` cells containing stairs inside the zone */
+  stairKeys: Set<string>;
+  /** Returns the Y coordinate of the first solid ceiling block above (x, z), or zone.to[1] + 1 if open */
+  ceilingYAt(x: number, z: number): number;
+}
+
+function xzKey(x: number, z: number): string {
+  return `${x},${z}`;
+}
+
+function isCeilingBlocker(name: string): boolean {
+  if (isAirName(name)) return false;
+  if (
+    name === 'minecraft:chain' ||
+    name === 'minecraft:lantern' ||
+    name === 'minecraft:soul_lantern' ||
+    name.includes('torch') ||
+    name.endsWith('_carpet') ||
+    name.endsWith('_banner') ||
+    name.endsWith('_sign') ||
+    name.endsWith('candle') ||
+    name === 'minecraft:end_rod'
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Scans the real compiled VoxelVolume inside & along a zone's perimeter to discover
+ * exact inner wall planes, windows, doorways, staircases, and local ceiling heights
+ * (including sloped gable/hip roofs!).
+ */
+export function analyzeZoneShell(grid: VoxelVolume, zone: ResolvedZone): ZoneShellAnalysis {
+  const [x0, y0, z0] = zone.from;
+  const [x1, y1, z1] = zone.to;
+  const floorY = zone.floorY ?? y0;
+  const scanTopY = Math.min(grid.size[1] - 1, Math.max(y1, floorY + 2));
+  const wallCheckTopY = Math.min(scanTopY, floorY + 2);
+
+  // Detect whether each of the 4 zone perimeter boundaries contains an actual shell wall
+  const hasWallOnPlane = (side: HorizontalDir): boolean => {
+    let total = 0;
+    let nonAir = 0;
+    if (side === 'north' || side === 'south') {
+      const wz = side === 'north' ? z0 : z1;
+      for (let x = x0 + 1; x <= x1 - 1; x++) {
+        for (let y = floorY; y <= wallCheckTopY; y++) {
+          total++;
+          if (grid.inBounds(x, y, wz) && !grid.isAir(x, y, wz)) nonAir++;
+        }
+      }
+    } else {
+      const wx = side === 'west' ? x0 : x1;
+      for (let z = z0 + 1; z <= z1 - 1; z++) {
+        for (let y = floorY; y <= wallCheckTopY; y++) {
+          total++;
+          if (grid.inBounds(wx, y, z) && !grid.isAir(wx, y, z)) nonAir++;
+        }
+      }
+    }
+    return total > 0 && nonAir / total >= 0.35;
+  };
+
+  const hasNorth = z1 - z0 >= 2 && hasWallOnPlane('north');
+  const hasSouth = z1 - z0 >= 2 && hasWallOnPlane('south');
+  const hasWest = x1 - x0 >= 2 && hasWallOnPlane('west');
+  const hasEast = x1 - x0 >= 2 && hasWallOnPlane('east');
+
+  const innerMinX = hasWest ? x0 + 1 : x0;
+  const innerMaxX = hasEast ? x1 - 1 : x1;
+  const innerMinZ = hasNorth ? z0 + 1 : z0;
+  const innerMaxZ = hasSouth ? z1 - 1 : z1;
+
+  const windowAdjKeys = new Set<string>();
+  const openingApronKeys = new Set<string>();
+  const stairKeys = new Set<string>();
+
+  // Scan stair treads inside zone
+  for (let y = floorY; y <= scanTopY; y++) {
+    for (let z = z0; z <= z1; z++) {
+      for (let x = x0; x <= x1; x++) {
+        if (!grid.inBounds(x, y, z)) continue;
+        const name = grid.getName(x, y, z);
+        if (isStairBlockName(name)) {
+          stairKeys.add(xzKey(x, z));
+        }
+      }
+    }
+  }
+
+  // Register declared openings & their interior aprons
+  for (const op of zone.openings ?? []) {
+    const [ox, , oz] = op.pos;
+    const [fx, , fz] = dirOffset(op.facing);
+    const [bx, , bz] = dirOffset(oppositeDir(op.facing));
+    if (op.kind === 'window') {
+      windowAdjKeys.add(xzKey(ox, oz));
+      windowAdjKeys.add(xzKey(ox + bx, oz + bz));
+      windowAdjKeys.add(xzKey(ox + fx, oz + fz));
+    } else {
+      openingApronKeys.add(xzKey(ox, oz));
+      openingApronKeys.add(xzKey(ox + fx, oz + fz));
+      openingApronKeys.add(xzKey(ox + bx, oz + bz));
+      openingApronKeys.add(xzKey(ox + bx * 2, oz + bz * 2));
+      openingApronKeys.add(xzKey(ox + fx * 2, oz + fz * 2));
+    }
+  }
+
+  // Analyze each wall plane (north, south, east, west) for windows, doors/archways, and solid spans
+  const analyzeSide = (side: HorizontalDir, hasShellWall: boolean): ZoneWallAnalysis => {
+    const wallCoord =
+      side === 'north'
+        ? hasShellWall
+          ? z0
+          : z0 - 1
+        : side === 'south'
+          ? hasShellWall
+            ? z1
+            : z1 + 1
+          : side === 'west'
+            ? hasShellWall
+              ? x0
+              : x0 - 1
+            : hasShellWall
+              ? x1
+              : x1 + 1;
+    const innerCoord =
+      side === 'north'
+        ? innerMinZ
+        : side === 'south'
+          ? innerMaxZ
+          : side === 'west'
+            ? innerMinX
+            : innerMaxX;
+
+    const windowInteriorKeys = new Set<string>();
+    const openingInteriorKeys = new Set<string>();
+    const alongStart = side === 'north' || side === 'south' ? innerMinX : innerMinZ;
+    const alongEnd = side === 'north' || side === 'south' ? innerMaxX : innerMaxZ;
+    const spans: WallFeatureSpan[] = [];
+
+    let curKind: 'solid' | 'window' | 'opening' | null = null;
+    let curStart = alongStart;
+
+    for (let u = alongStart; u <= alongEnd; u++) {
+      const wx = side === 'north' || side === 'south' ? u : wallCoord;
+      const wz = side === 'north' || side === 'south' ? wallCoord : u;
+      const ix = side === 'north' || side === 'south' ? u : innerCoord;
+      const iz = side === 'north' || side === 'south' ? innerCoord : u;
+
+      let hasWin = false;
+      let hasDoor = false;
+      let passableAtFeetAndHead = true;
+
+      for (let y = floorY; y <= Math.min(scanTopY, floorY + 3); y++) {
+        if (!grid.inBounds(wx, y, wz)) continue;
+        const nm = grid.getName(wx, y, wz);
+        if (isWindowBlockName(nm)) hasWin = true;
+        if (isDoorOrOpeningBlockName(nm)) hasDoor = true;
+        if (y <= floorY + 1 && !isAirName(nm) && !isDoorOrOpeningBlockName(nm)) {
+          passableAtFeetAndHead = false;
+        }
+      }
+
+      // Also check recessed windows 1 block outward (3-plane exterior windows)
+      if (!hasWin) {
+        const [ox, , oz] = dirOffset(side);
+        for (let y = floorY + 1; y <= Math.min(scanTopY, floorY + 3); y++) {
+          if (grid.inBounds(wx + ox, y, wz + oz) && isWindowBlockName(grid.getName(wx + ox, y, wz + oz))) {
+            hasWin = true;
+            break;
+          }
+        }
+      }
+
+      let cellKind: 'solid' | 'window' | 'opening' = 'solid';
+      if (hasDoor || (hasShellWall && passableAtFeetAndHead && !hasWin) || openingApronKeys.has(xzKey(wx, wz))) {
+        cellKind = 'opening';
+        openingInteriorKeys.add(xzKey(ix, iz));
+        openingApronKeys.add(xzKey(ix, iz));
+        const [inDx, , inDz] = dirOffset(oppositeDir(side));
+        openingApronKeys.add(xzKey(ix + inDx, iz + inDz));
+      } else if (hasWin || windowAdjKeys.has(xzKey(ix, iz))) {
+        cellKind = 'window';
+        windowInteriorKeys.add(xzKey(ix, iz));
+        windowAdjKeys.add(xzKey(ix, iz));
+      }
+
+      if (curKind === null) {
+        curKind = cellKind;
+        curStart = u;
+      } else if (cellKind !== curKind) {
+        spans.push({ start: curStart, end: u - 1, kind: curKind });
+        curKind = cellKind;
+        curStart = u;
+      }
+    }
+    if (curKind !== null && alongStart <= alongEnd) {
+      spans.push({ start: curStart, end: alongEnd, kind: curKind });
+    }
+
+    return {
+      side,
+      wallCoord,
+      innerCoord,
+      hasShellWall,
+      windowInteriorKeys,
+      openingInteriorKeys,
+      spans,
+    };
+  };
+
+  const walls: Record<HorizontalDir, ZoneWallAnalysis> = {
+    north: analyzeSide('north', hasNorth),
+    south: analyzeSide('south', hasSouth),
+    east: analyzeSide('east', hasEast),
+    west: analyzeSide('west', hasWest),
+  };
+
+  const ceilingYAt = (x: number, z: number): number => {
+    const maxScan = Math.min(grid.size[1] - 1, Math.max(y1 + 2, floorY + 12));
+    for (let y = floorY + 2; y <= maxScan; y++) {
+      if (!grid.inBounds(x, y, z)) return y;
+      if (isCeilingBlocker(grid.getName(x, y, z))) {
+        return y;
+      }
+    }
+    return y1 + 1;
+  };
+
+  let minCeilY = Infinity;
+  let maxCeilY = 0;
+  for (let z = innerMinZ; z <= innerMaxZ; z++) {
+    for (let x = innerMinX; x <= innerMaxX; x++) {
+      const cy = ceilingYAt(x, z);
+      if (cy < minCeilY) minCeilY = cy;
+      if (cy > maxCeilY) maxCeilY = cy;
+    }
+  }
+  if (!Number.isFinite(minCeilY)) {
+    minCeilY = y1 + 1;
+    maxCeilY = y1 + 1;
+  }
+
+  return {
+    zone,
+    floorY,
+    innerMinX,
+    innerMaxX,
+    innerMinZ,
+    innerMaxZ,
+    minCeilY,
+    maxCeilY,
+    walls,
+    windowAdjKeys,
+    openingApronKeys,
+    stairKeys,
+    ceilingYAt,
+  };
+}
+
+export function rotationToFace(fromDir: HorizontalDir, targetDir: HorizontalDir): Rotation {
+  for (let steps = 0; steps < 4; steps++) {
+    if (rotateHorizontalDir(fromDir, steps) === targetDir) {
+      return (steps * 90) as Rotation;
+    }
+  }
+  return 0;
+}
+
+function defaultDesiredFacingForAnchor(anchor: ZoneAnchor): HorizontalDir {
+  switch (anchor) {
+    case 'north_wall':
+    case 'nw_corner':
+    case 'ne_corner':
+      return 'south';
+    case 'south_wall':
+    case 'sw_corner':
+    case 'se_corner':
+      return 'north';
+    case 'east_wall':
+      return 'west';
+    case 'west_wall':
+      return 'east';
+    case 'center':
+    case 'ceiling_center':
+      return 'south';
+  }
+}
+
+/**
+ * Anchors any custom AI component cleanly inside a room zone:
+ * - Auto-rotates the component so its `front` faces into the room
+ * - Snaps flush against the actual inner wall / corner / floor / local ceiling (even sloped roofs!)
+ * - Checks window & doorway collision masks and searches safe lateral shifts along the wall
+ *   before emitting a clear `INTERIOR_ANCHOR_BLOCKED` warning instead of covering windows or blocking doors
+ */
+export function executePlaceInZoneOp(
+  grid: VoxelVolume,
+  op: PlaceInZoneOpRaw,
+  ctx: CompileContext,
+  seed: number,
+  runOps: OpRunnerFn
+): void {
+  const zoneName = op.zone ?? ctx.activeZoneName;
+  if (!zoneName) {
+    throw new Error(
+      `place_in_zone requires "zone" when used outside an in_zone block.`
+    );
+  }
+  const zone = ctx.resolvedZones[zoneName];
+  if (!zone) {
+    throw new Error(
+      `Unknown zone "${zoneName}" in place_in_zone. Defined zones: [${Object.keys(ctx.resolvedZones).join(', ')}]`
+    );
+  }
+  const compDef = ctx.components[op.component];
+  if (!compDef) {
+    throw new Error(
+      `Unknown component "${op.component}" in place_in_zone. Defined components: [${Object.keys(ctx.components).join(', ')}]`
+    );
+  }
+
+  const comp = resolveComponentDefinition(compDef);
+  const shell = analyzeZoneShell(grid, zone);
+
+  const desiredFacing = op.front ?? defaultDesiredFacingForAnchor(op.anchor);
+  const rotate = rotationToFace(comp.front, desiredFacing);
+  const mirror: MirrorAxis = op.mirror ?? 'none';
+  const [rw, rh, rd] = transformSize(comp.size, rotate);
+
+  const offsetAlong = evalIntExpr(op.offsetAlong ?? 0, ctx.vars);
+  const inset = evalIntExpr(op.inset ?? 0, ctx.vars);
+  const yOffset = evalIntExpr(op.yOffset ?? 0, ctx.vars);
+  const align = op.align ?? 'center';
+
+  const alignCoord = (minC: number, maxC: number, span: number): number => {
+    if (align === 'start') return minC + offsetAlong;
+    if (align === 'end') return maxC - span + 1 + offsetAlong;
+    return Math.floor((minC + maxC + 1 - span) / 2) + offsetAlong;
+  };
+
+  let ax = alignCoord(shell.innerMinX, shell.innerMaxX, rw);
+  let az = alignCoord(shell.innerMinZ, shell.innerMaxZ, rd);
+  let ay = shell.floorY + yOffset;
+
+  switch (op.anchor) {
+    case 'north_wall':
+      az = shell.innerMinZ + inset;
+      break;
+    case 'south_wall':
+      az = shell.innerMaxZ - rd + 1 - inset;
+      break;
+    case 'west_wall':
+      ax = shell.innerMinX + inset;
+      break;
+    case 'east_wall':
+      ax = shell.innerMaxX - rw + 1 - inset;
+      break;
+    case 'nw_corner':
+      ax = shell.innerMinX + inset + offsetAlong;
+      az = shell.innerMinZ + inset;
+      break;
+    case 'ne_corner':
+      ax = shell.innerMaxX - rw + 1 - inset + offsetAlong;
+      az = shell.innerMinZ + inset;
+      break;
+    case 'sw_corner':
+      ax = shell.innerMinX + inset + offsetAlong;
+      az = shell.innerMaxZ - rd + 1 - inset;
+      break;
+    case 'se_corner':
+      ax = shell.innerMaxX - rw + 1 - inset + offsetAlong;
+      az = shell.innerMaxZ - rd + 1 - inset;
+      break;
+    case 'center':
+      // ax & az already centered
+      break;
+    case 'ceiling_center': {
+      let localMinCeil = Infinity;
+      for (let dz = 0; dz < rd; dz++) {
+        for (let dx = 0; dx < rw; dx++) {
+          const cy = shell.ceilingYAt(ax + dx, az + dz);
+          if (cy < localMinCeil) localMinCeil = cy;
+        }
+      }
+      if (!Number.isFinite(localMinCeil)) localMinCeil = shell.minCeilY;
+      ay = localMinCeil - rh + yOffset;
+      break;
+    }
+  }
+
+  const avoidWindows = op.avoidWindows !== false && op.anchor !== 'ceiling_center';
+  const avoidOpenings = op.avoidOpenings !== false && op.anchor !== 'ceiling_center';
+
+  const hasConflictAt = (candX: number, candZ: number): string | null => {
+    if (
+      candX < shell.innerMinX ||
+      candX + rw - 1 > shell.innerMaxX ||
+      candZ < shell.innerMinZ ||
+      candZ + rd - 1 > shell.innerMaxZ
+    ) {
+      return 'out_of_inner_bounds';
+    }
+    for (let dz = 0; dz < rd; dz++) {
+      for (let dx = 0; dx < rw; dx++) {
+        const key = xzKey(candX + dx, candZ + dz);
+        if (avoidOpenings && (shell.openingApronKeys.has(key) || shell.stairKeys.has(key))) {
+          return 'opening_or_stair';
+        }
+        if (avoidWindows && shell.windowAdjKeys.has(key)) {
+          // Only conflict if the component rises up to window height (floorY + 1 or higher)
+          if (ay + rh - 1 >= shell.floorY + 1) {
+            return 'window';
+          }
+        }
+      }
+    }
+    return null;
+  };
+
+  let finalX = ax;
+  let finalZ = az;
+  let conflict = hasConflictAt(finalX, finalZ);
+
+  if (conflict && (op.anchor === 'north_wall' || op.anchor === 'south_wall' || op.anchor === 'east_wall' || op.anchor === 'west_wall')) {
+    const alongX = op.anchor === 'north_wall' || op.anchor === 'south_wall';
+    const maxShift = alongX
+      ? shell.innerMaxX - shell.innerMinX + 1
+      : shell.innerMaxZ - shell.innerMinZ + 1;
+    let found = false;
+    for (let step = 1; step <= maxShift && !found; step++) {
+      for (const dir of [1, -1]) {
+        const cx = alongX ? ax + step * dir : ax;
+        const cz = alongX ? az : az + step * dir;
+        if (hasConflictAt(cx, cz) === null) {
+          finalX = cx;
+          finalZ = cz;
+          conflict = null;
+          found = true;
+          break;
+        }
+      }
+    }
+  }
+
+  if (conflict && conflict !== 'out_of_inner_bounds') {
+    ctx.warnings.push({
+      severity: 'warning',
+      code: 'INTERIOR_ANCHOR_BLOCKED',
+      pos: [finalX, ay, finalZ],
+      message: `place_in_zone("${op.component}" @ ${op.anchor} in "${zoneName}") could not fit without blocking a ${conflict.replace(/_/g, ' ')} — placement skipped to keep the room clear.`,
+      suggestion: 'Use a smaller custom component, pick another wall anchor, or set avoidWindows/avoidOpenings: false if intentional.',
+    });
+    return;
+  }
+
+  // Execute world-space placement cleanly (bypassing any outer in_zone originOffset since finalX/Y/Z are already world coordinates)
+  const prevOrigin = ctx.originOffset;
+  ctx.originOffset = [0, 0, 0];
+  try {
+    executePlaceOp(
+      grid,
+      {
+        op: 'place',
+        component: op.component,
+        at: [finalX, ay, finalZ],
+        rotate,
+        mirror,
+        mask: op.mask,
+        seed,
+      },
+      ctx,
+      seed,
+      runOps
+    );
+  } finally {
+    ctx.originOffset = prevOrigin;
   }
 }

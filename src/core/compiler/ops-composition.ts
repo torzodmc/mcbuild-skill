@@ -124,6 +124,8 @@ export function offsetBuildOp(op: BuildOp, off: Vec3): BuildOp {
     case 'place':
     case 'layers':
       return { ...op, at: shiftVecExpr(op.at, off) };
+    case 'place_in_zone':
+      return op;
     case 'repeat':
       return {
         ...op,
@@ -288,6 +290,7 @@ export function executeInZoneOp(
     );
   }
   const prevOffset = ctx.originOffset;
+  const prevZoneName = ctx.activeZoneName;
   const prevVars = ctx.vars;
   const prevClip = ctx.activeClip;
   const prevShellLock = ctx.shellLockedIndices;
@@ -301,6 +304,7 @@ export function executeInZoneOp(
     prevOffset[1] + zone.from[1],
     prevOffset[2] + zone.from[2],
   ];
+  ctx.activeZoneName = op.zone;
   ctx.vars = {
     ...prevVars,
     zw,
@@ -363,6 +367,7 @@ export function executeInZoneOp(
     runOps(grid, op.ops, ctx, seed);
   } finally {
     ctx.originOffset = prevOffset;
+    ctx.activeZoneName = prevZoneName;
     ctx.vars = prevVars;
     ctx.activeClip = prevClip;
     ctx.shellLockedIndices = prevShellLock;

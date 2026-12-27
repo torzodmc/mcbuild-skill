@@ -411,6 +411,35 @@ export const LayersOpSchema = z.object({
   ...BaseOpFields,
 });
 
+export const ZoneAnchorSchema = z.enum([
+  'north_wall',
+  'south_wall',
+  'east_wall',
+  'west_wall',
+  'nw_corner',
+  'ne_corner',
+  'sw_corner',
+  'se_corner',
+  'center',
+  'ceiling_center',
+]);
+
+export const PlaceInZoneOpSchema = z.object({
+  op: z.literal('place_in_zone'),
+  zone: z.string().min(1).optional(),
+  component: z.string().min(1),
+  anchor: ZoneAnchorSchema,
+  align: z.enum(['start', 'center', 'end']).default('center'),
+  offsetAlong: IntExprSchema.default(0),
+  inset: IntExprSchema.default(0),
+  yOffset: IntExprSchema.default(0),
+  front: HorizontalDirSchema.optional(),
+  mirror: MirrorAxisSchema.default('none'),
+  avoidOpenings: z.boolean().default(true),
+  avoidWindows: z.boolean().default(true),
+  ...BaseOpFields,
+});
+
 export interface RepeatOp {
   op: 'repeat';
   count: Vec3Expr;
@@ -469,7 +498,8 @@ export type BuildOp =
   | z.infer<typeof ReplaceOpSchema>
   | z.infer<typeof ScatterOpSchema>
   | z.infer<typeof ClearanceOpSchema>
-  | z.infer<typeof LayersOpSchema>;
+  | z.infer<typeof LayersOpSchema>
+  | z.infer<typeof PlaceInZoneOpSchema>;
 
 /** Utility mapping an op schema type (with Vec3Expr/NumExpr) to concrete resolved numbers */
 export type ResolvedOp<T> = {
@@ -551,6 +581,7 @@ export const BuildOpSchema: z.ZodType<BuildOp, z.ZodTypeDef, unknown> = z.discri
   ScatterOpSchema,
   ClearanceOpSchema,
   LayersOpSchema,
+  PlaceInZoneOpSchema,
 ]);
 
 const OPENING_KIND_SYNONYMS: Record<

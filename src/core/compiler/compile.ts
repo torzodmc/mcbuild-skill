@@ -61,7 +61,7 @@ import {
   executeReplaceOp,
   executeScatterOp,
 } from './ops-composition.ts';
-import { executeLayersOp } from './ops-interior.ts';
+import { executeLayersOp, executePlaceInZoneOp } from './ops-interior.ts';
 import { resolveAutoStates } from './auto-state.ts';
 
 export interface CompiledPassSnapshot {
@@ -323,6 +323,9 @@ function executeSingleOp(
         ctx,
         seed
       );
+      break;
+    case 'place_in_zone':
+      executePlaceInZoneOp(grid, op, ctx, seed, executeOpList);
       break;
     case 'repeat':
       executeRepeatOp(grid, op, ctx, seed, executeOpList);
