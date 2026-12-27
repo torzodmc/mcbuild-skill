@@ -23,6 +23,7 @@ import {
 import { spatialFloat } from '../rng.ts';
 import { AIR_STATE, VoxelGrid } from '../voxel-grid.ts';
 import { CompileContext, normalizeBoxBounds } from './compile-context.ts';
+import { resolveComponentDefinition } from './ops-interior.ts';
 
 type PlaceOp = ResolvedOp<z.infer<typeof PlaceOpSchema>>;
 type PolarRepeatOp = ResolvedOp<z.infer<typeof PolarRepeatOpSchema>>;
@@ -121,6 +122,7 @@ export function offsetBuildOp(op: BuildOp, off: Vec3): BuildOp {
     case 'water_stream':
       return { ...op, source: shiftVecExpr(op.source, off) };
     case 'place':
+    case 'layers':
       return { ...op, at: shiftVecExpr(op.at, off) };
     case 'repeat':
       return {
@@ -153,12 +155,13 @@ export function executePlaceOp(
   seed: number,
   runOps: OpRunnerFn
 ): void {
-  const comp = ctx.components[op.component];
-  if (!comp) {
+  const compDef = ctx.components[op.component];
+  if (!compDef) {
     throw new Error(
       `Unknown component "${op.component}". Defined components: [${Object.keys(ctx.components).join(', ')}]`
     );
   }
+  const comp = resolveComponentDefinition(compDef);
 
   const subGrid = new VoxelGrid(comp.size);
   // Component internal coords are local to [0..comp.size-1], inheriting global vars (no parent zone origin offset!)

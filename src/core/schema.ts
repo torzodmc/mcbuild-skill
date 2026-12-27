@@ -401,6 +401,16 @@ export const ClearanceOpSchema = z.object({
   ...BaseOpFields,
 });
 
+export const LayersOpSchema = z.object({
+  op: z.literal('layers'),
+  at: Vec3ExprSchema,
+  key: z.record(z.string().length(1), BlockSpecSchema),
+  layers: z.array(z.array(z.string())).min(1),
+  rotate: RotationSchema.default(0),
+  mirror: MirrorAxisSchema.default('none'),
+  ...BaseOpFields,
+});
+
 export interface RepeatOp {
   op: 'repeat';
   count: Vec3Expr;
@@ -458,7 +468,8 @@ export type BuildOp =
   | z.infer<typeof MirrorOpSchema>
   | z.infer<typeof ReplaceOpSchema>
   | z.infer<typeof ScatterOpSchema>
-  | z.infer<typeof ClearanceOpSchema>;
+  | z.infer<typeof ClearanceOpSchema>
+  | z.infer<typeof LayersOpSchema>;
 
 /** Utility mapping an op schema type (with Vec3Expr/NumExpr) to concrete resolved numbers */
 export type ResolvedOp<T> = {
@@ -539,6 +550,7 @@ export const BuildOpSchema: z.ZodType<BuildOp, z.ZodTypeDef, unknown> = z.discri
   ReplaceOpSchema,
   ScatterOpSchema,
   ClearanceOpSchema,
+  LayersOpSchema,
 ]);
 
 const OPENING_KIND_SYNONYMS: Record<
@@ -656,10 +668,22 @@ export const ZoneDefSchema = z.object({
   openings: z.array(ZoneOpeningSchema).optional(),
 });
 
-export const ComponentDefSchema = z.object({
-  size: Vec3Schema,
-  ops: z.array(BuildOpSchema),
-});
+export const ComponentDefSchema = z
+  .object({
+    size: Vec3Schema.optional(),
+    ops: z.array(BuildOpSchema).optional(),
+    key: z.record(z.string().length(1), BlockSpecSchema).optional(),
+    layers: z.array(z.array(z.string())).min(1).optional(),
+    front: HorizontalDirSchema.default('south'),
+  })
+  .refine(
+    (c) =>
+      (Boolean(c.size) && Boolean(c.ops)) ||
+      (Boolean(c.key) && Boolean(c.layers)),
+    {
+      message: 'Component must specify either { size, ops } or { key, layers }',
+    }
+  );
 
 export const BuildPassSchema = z.object({
   id: z.string().min(1),

@@ -61,6 +61,7 @@ import {
   executeReplaceOp,
   executeScatterOp,
 } from './ops-composition.ts';
+import { executeLayersOp } from './ops-interior.ts';
 import { resolveAutoStates } from './auto-state.ts';
 
 export interface CompiledPassSnapshot {
@@ -313,6 +314,14 @@ function executeSingleOp(
         ctx,
         seed,
         executeOpList
+      );
+      break;
+    case 'layers':
+      executeLayersOp(
+        grid,
+        { ...op, at: rv(op.at, ctx) } as ResolvedOp<typeof op>,
+        ctx,
+        seed
       );
       break;
     case 'repeat':
