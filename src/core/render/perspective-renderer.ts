@@ -353,14 +353,20 @@ function sampleLightNear(
   return 10;
 }
 
+export interface PerspectiveCanvasResult {
+  canvas: RgbaCanvas;
+  adjustedPos: [number, number, number];
+  wasNudged: boolean;
+}
+
 /**
- * Renders a pure-Node 3D perspective camera view through any VoxelVolume (VoxelGrid or SparseChunkGrid).
+ * Renders a pure-Node 3D perspective camera view onto an RgbaCanvas (for single PNG or contact sheet blitting).
  */
-export function renderPerspectivePng(
+export function renderPerspectiveCanvas(
   volume: VoxelVolume,
   shot: CameraShotSpec,
   options: PerspectiveRenderOptions = {}
-): PerspectiveRenderResult {
+): PerspectiveCanvasResult {
   const width = Math.max(160, Math.min(1600, shot.width ?? 800));
   const height = Math.max(120, Math.min(1200, shot.height ?? 540));
   const fovDeg = Math.max(30, Math.min(125, shot.fov ?? 85));
@@ -603,8 +609,24 @@ export function renderPerspectivePng(
   }
 
   return {
-    png: canvas.toPng(),
+    canvas,
     adjustedPos: nudged.pos,
     wasNudged: nudged.wasNudged,
+  };
+}
+
+/**
+ * Renders a pure-Node 3D perspective camera view through any VoxelVolume (VoxelGrid or SparseChunkGrid).
+ */
+export function renderPerspectivePng(
+  volume: VoxelVolume,
+  shot: CameraShotSpec,
+  options: PerspectiveRenderOptions = {}
+): PerspectiveRenderResult {
+  const res = renderPerspectiveCanvas(volume, shot, options);
+  return {
+    png: res.canvas.toPng(),
+    adjustedPos: res.adjustedPos,
+    wasNudged: res.wasNudged,
   };
 }

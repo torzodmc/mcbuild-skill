@@ -9,6 +9,7 @@ import { parseBuildBlueprint } from '../src/core/schema.ts';
 import { compileBlueprint } from '../src/core/compiler/compile.ts';
 import { lintSpatial } from '../src/core/linter/spatial-linter.ts';
 import { analyzeRoomMap, renderRoomMapsText } from '../src/core/ascii/room-map.ts';
+import { renderInteriorContactSheetPng } from '../src/core/render/interior-contact-sheet.ts';
 
 let registry: BlockRegistry;
 
@@ -177,6 +178,104 @@ describe('Task 4: mcbuild room-map shell scanner & interior richness telemetry',
       expect(parsed.rooms).toHaveLength(1);
       expect(parsed.rooms[0].name).toBe('main');
       expect(parsed.rooms[0].innerSize).toEqual([6, 5, 6]);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('Task 5: Automatic <slug>_interiors.png eye-level contact sheet', () => {
+  it('renders a valid 1280x860 PNG contact sheet when interior zones exist and returns null when none exist', () => {
+    const bpEmpty = parseBuildBlueprint({
+      version: '1.2',
+      meta: { name: 'No Rooms', size: [8, 8, 8] },
+      passes: [{ id: 'p1', ops: [{ op: 'box', from: [1, 0, 1], to: [6, 4, 6], block: 'stone', mode: 'hollow' }] }],
+    });
+    const compEmpty = compileBlueprint(bpEmpty, registry);
+    const spEmpty = lintSpatial(compEmpty.grid, registry, bpEmpty, compEmpty.zones);
+    expect(renderInteriorContactSheetPng(compEmpty.grid, compEmpty.zones, spEmpty, [])).toBeNull();
+
+    const bpRooms = parseBuildBlueprint({
+      version: '1.2',
+      meta: { name: 'Two Room Cottage', size: [14, 9, 12] },
+      zones: {
+        foyer: { kind: 'hallway', floorY: 1, from: [1, 1, 1], to: [6, 5, 10] },
+        parlor: { kind: 'room', floorY: 1, from: [7, 1, 1], to: [12, 5, 10] },
+      },
+      passes: [
+        {
+          id: 'p1',
+          ops: [
+            { op: 'box', from: [1, 0, 1], to: [12, 0, 10], block: 'oak_planks' },
+            { op: 'box', from: [1, 1, 1], to: [12, 5, 10], block: 'stone_bricks', mode: 'walls' },
+            { op: 'box', from: [1, 6, 1], to: [12, 6, 10], block: 'spruce_planks' },
+            { op: 'door', pos: [4, 1, 10], block: 'oak_door', facing: 'south' },
+            { op: 'set', pos: [4, 5, 5], block: 'lantern[hanging=true]' },
+            { op: 'set', pos: [9, 5, 5], block: 'lantern[hanging=true]' },
+          ],
+        },
+      ],
+    });
+    const compRooms = compileBlueprint(bpRooms, registry);
+    const spRooms = lintSpatial(compRooms.grid, registry, bpRooms, compRooms.zones);
+    const sheet = renderInteriorContactSheetPng(compRooms.grid, compRooms.zones, spRooms, spRooms.issues);
+    expect(sheet).not.toBeNull();
+    expect(sheet!.shotCount).toBeGreaterThanOrEqual(2);
+    expect(Array.from(sheet!.png.subarray(0, 4))).toEqual([137, 80, 78, 71]);
+  });
+
+  it('auto-renders <slug>_interiors.png during mcbuild check for aesthetic multi-room builds and respects --no-interiors', () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'mcbuild-check-int-'));
+    try {
+      const bpPath = join(tempDir, 'villa.mcbuild.json');
+      writeFileSync(
+        bpPath,
+        JSON.stringify({
+          version: '1.2',
+          meta: { name: 'Villa', mode: 'aesthetic', size: [12, 8, 12] },
+          zones: {
+            hall: {
+              kind: 'room',
+              floorY: 1,
+              from: [1, 1, 1],
+              to: [10, 5, 10],
+              openings: [{ id: 'd1', pos: [5, 1, 10], facing: 'south', kind: 'door', connectsTo: 'exterior' }],
+            },
+          },
+          passes: [
+            {
+              id: 'p1',
+              ops: [
+                { op: 'box', from: [1, 0, 1], to: [10, 0, 10], block: 'oak_planks' },
+                { op: 'box', from: [1, 1, 1], to: [10, 5, 10], block: 'stone_bricks', mode: 'walls' },
+                { op: 'box', from: [1, 6, 1], to: [10, 6, 10], block: 'oak_planks' },
+                { op: 'door', pos: [5, 1, 10], block: 'oak_door', facing: 'south' },
+                { op: 'set', pos: [5, 5, 5], block: 'lantern[hanging=true]' },
+              ],
+            },
+          ],
+        }),
+        'utf8'
+      );
+
+      const cliTs = resolve(process.cwd(), 'src/cli/index.ts');
+      const out = execFileSync(
+        process.execPath,
+        ['--import', 'tsx', cliTs, 'check', bpPath, '--no-launcher'],
+        { encoding: 'utf8' }
+      );
+      expect(out).toContain('villa_interiors.png');
+      const intPng = readFileSync(join(tempDir, 'villa_interiors.png'));
+      expect(Array.from(intPng.subarray(0, 4))).toEqual([137, 80, 78, 71]);
+
+      // Now verify --no-interiors skips writing it
+      rmSync(join(tempDir, 'villa_interiors.png'));
+      execFileSync(
+        process.execPath,
+        ['--import', 'tsx', cliTs, 'check', bpPath, '--no-launcher', '--no-interiors'],
+        { encoding: 'utf8' }
+      );
+      expect(() => readFileSync(join(tempDir, 'villa_interiors.png'))).toThrow();
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }

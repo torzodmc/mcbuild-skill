@@ -31,6 +31,7 @@ import {
   type RenderViewSpec,
 } from '../core/render/iso-renderer.ts';
 import { renderPerspectivePng, type CameraShotSpec } from '../core/render/perspective-renderer.ts';
+import { renderInteriorContactSheetPng } from '../core/render/interior-contact-sheet.ts';
 import { parseShotSpecString, planRoomCameraShots, planStairCameraShots } from '../core/render/interior-cameras.ts';
 import { exportLitematic, exportMultiRegionLitematic, importLitematic } from '../core/schematic/litematic.ts';
 import { exportSpongeSchem, exportSparseSpongeSchem, importSpongeSchem } from '../core/schematic/sponge-schem.ts';
@@ -1173,6 +1174,38 @@ async function main(): Promise<void> {
             });
         writeFileSync(absPng, pngBytes);
         console.log(`Rendered PNG preview -> ${absPng}`);
+      }
+
+      if (cmd === 'check') {
+        const noInteriors = args.includes('--no-interiors');
+        const forceInteriors = args.includes('--interiors');
+        const interiorZoneStats = spatial.summary.zones.filter(
+          (z) => z.kind === 'room' || z.kind === 'hallway' || z.kind === 'stairwell'
+        );
+        if (interiorZoneStats.length > 0 && bp.meta.mode !== 'technical') {
+          console.log('Interior Room Telemetry:');
+          for (const z of interiorZoneStats) {
+            console.log(
+              `  - ${z.name} (${z.kind}): floor=${z.floorCoveragePct ?? 0}%, wallDetail=${z.wallDetailCount ?? 0}, ceilDetail=${z.ceilingDetailCount ?? 0}, coveredWin=${z.coveredWindowsCount ?? 0}, dark=${z.darkSpawnTiles}`
+            );
+          }
+        }
+        if (!noInteriors && (forceInteriors || (bp.meta.mode !== 'technical' && interiorZoneStats.length > 0))) {
+          const intSheet = renderInteriorContactSheetPng(
+            compiled.grid,
+            compiled.zones,
+            spatial,
+            compiled.issues,
+            { buildName: bp.meta.name, showMarkers: !noMarkers }
+          );
+          if (intSheet) {
+            const absIntPng = join(dirname(absBuild), `${slug}_interiors.png`);
+            writeFileSync(absIntPng, intSheet.png);
+            console.log(
+              `Rendered eye-level interior sheet (${intSheet.shotCount} views) -> ${absIntPng}`
+            );
+          }
+        }
       }
     }
 
