@@ -11,6 +11,8 @@ import {
   Download,
   Footprints,
   Layers,
+  Maximize2,
+  Minimize2,
   Monitor,
   Move3d,
   Pause,
@@ -50,6 +52,8 @@ interface MobileControlsOverlayProps {
   onChangeShaderSettings: (next: ShaderSettings) => void;
   onCaptureScreenshot: () => void;
   onOpenExport: () => void;
+  isFullscreen: boolean;
+  onToggleFullscreen: () => void;
   onExitMobileView: () => void;
   stats: BuildStats | null;
   maxGridY: number;
@@ -89,6 +93,8 @@ export function MobileControlsOverlay({
   onChangeShaderSettings,
   onCaptureScreenshot,
   onOpenExport,
+  isFullscreen,
+  onToggleFullscreen,
   onExitMobileView,
   stats,
   maxGridY,
@@ -159,6 +165,36 @@ export function MobileControlsOverlay({
 
   return (
     <>
+      {isFullscreen ? (
+        /* Immersive Mobile Fullscreen Exit Button */
+        <div
+          className="pointer-events-none fixed top-0 right-0 z-40 flex items-center gap-1.5"
+          style={{
+            paddingTop: 'max(0.6rem, env(safe-area-inset-top))',
+            paddingRight: 'max(0.75rem, env(safe-area-inset-right))',
+          }}
+        >
+          <button
+            type="button"
+            onClick={cycleShader}
+            className="pointer-events-auto flex items-center justify-center rounded-xl border border-slate-700/70 bg-slate-900/75 p-2 text-amber-200 shadow-xl backdrop-blur-md active:scale-95"
+            title="Cycle Shader Preset"
+            aria-label="Cycle Shader Preset"
+          >
+            <Sparkles className="h-4 w-4 text-amber-300" />
+          </button>
+          <button
+            type="button"
+            onClick={onToggleFullscreen}
+            className="pointer-events-auto flex items-center gap-1.5 rounded-xl border border-emerald-500/45 bg-slate-900/80 px-3 py-2 text-xs font-semibold text-emerald-200 shadow-xl backdrop-blur-md active:scale-95"
+            title="Exit Fullscreen"
+          >
+            <Minimize2 className="h-3.5 w-3.5 text-emerald-400" />
+            <span>Exit</span>
+          </button>
+        </div>
+      ) : (
+      <>
       {/* Compact Safe-Area Top Bar */}
       <div
         className="pointer-events-none fixed top-0 left-0 right-0 z-40 flex flex-wrap items-center justify-between gap-2 px-3 pb-2"
@@ -193,7 +229,7 @@ export function MobileControlsOverlay({
           ))}
         </div>
 
-        {/* Right Quick Buttons: Tools Drawer + Desktop View */}
+        {/* Right Quick Buttons: Fullscreen + Tools Drawer + Desktop View */}
         <div className="pointer-events-auto flex items-center gap-1.5">
           {simStats && (
             <button
@@ -219,6 +255,19 @@ export function MobileControlsOverlay({
           >
             <Sparkles className="h-3.5 w-3.5 text-amber-300" />
             <span className="hidden sm:inline">{SHADER_PRESETS[shaderSettings.preset].label}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setDrawerOpen(false);
+              onToggleFullscreen();
+            }}
+            className="flex items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/85 p-2 text-emerald-300 shadow-xl backdrop-blur-md active:scale-95"
+            title="Fullscreen View"
+            aria-label="Enter Fullscreen"
+          >
+            <Maximize2 className="h-3.5 w-3.5" />
           </button>
 
           <button
@@ -257,8 +306,11 @@ export function MobileControlsOverlay({
             ? 'Drag screen: Look · Arrows: Fly · Up/Down: Altitude'
             : 'Drag screen: Look · Arrows: Walk · Jump button: Jump'}
       </div>
+      </>
+      )}
 
-      {/* Bottom-Left Minecraft-Style Directional Arrow Pad */}
+      {/* Bottom-Left Minecraft-Style Directional Arrow Pad (hidden in Orbit Fullscreen for pure view) */}
+      {(!isFullscreen || cameraMode !== 'orbit') && (
       <div
         className="pointer-events-none fixed bottom-0 left-0 z-40 select-none"
         style={{
@@ -310,8 +362,10 @@ export function MobileControlsOverlay({
           <div />
         </div>
       </div>
+      )}
 
-      {/* Bottom-Right Vertical / Jump / Zoom Action Pad */}
+      {/* Bottom-Right Vertical / Jump / Zoom Action Pad (hidden in Orbit Fullscreen for pure view) */}
+      {(!isFullscreen || cameraMode !== 'orbit') && (
       <div
         className="pointer-events-none fixed bottom-0 right-0 z-40 select-none"
         style={{
@@ -407,6 +461,7 @@ export function MobileControlsOverlay({
           )}
         </div>
       </div>
+      )}
 
       {/* Slide-Up Mobile Tools Bottom Sheet */}
       {drawerOpen && (

@@ -150,6 +150,25 @@ function yieldToPaintFrame(): Promise<void> {
   });
 }
 
+function detectMobileDevice(): boolean {
+  if (typeof window === 'undefined') return false;
+  const w = window.innerWidth || document.documentElement?.clientWidth || 0;
+  const h = window.innerHeight || document.documentElement?.clientHeight || 0;
+  const shortSide = Math.min(w, h);
+  const coarse =
+    typeof window.matchMedia === 'function' &&
+    (window.matchMedia('(pointer: coarse)').matches ||
+      window.matchMedia('(any-pointer: coarse)').matches);
+  const hasTouch = (navigator.maxTouchPoints ?? 0) > 0 || 'ontouchstart' in window;
+  const mobileUa = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(
+    navigator.userAgent || ''
+  );
+  if (mobileUa && hasTouch) return true;
+  if ((coarse || hasTouch) && shortSide > 0 && shortSide <= 600) return true;
+  if (coarse && w > 0 && w <= 920) return true;
+  return false;
+}
+
 export function App() {
   const [bundle, setBundle] = useState<DeepslateResourcesBundle | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -157,10 +176,21 @@ export function App() {
     percent: number;
     label: string;
   } | null>(null);
-  const [isMobileView, setIsMobileView] = useState<boolean>(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
-    return window.matchMedia('(max-width: 768px) and (pointer: coarse)').matches;
-  });
+  const userOverrodeMobileRef = useRef(false);
+  const [isMobileView, setIsMobileView] = useState<boolean>(() => detectMobileDevice());
+
+  useEffect(() => {
+    const syncMobile = () => {
+      if (userOverrodeMobileRef.current) return;
+      setIsMobileView(detectMobileDevice());
+    };
+    window.addEventListener('resize', syncMobile);
+    window.addEventListener('orientationchange', syncMobile);
+    return () => {
+      window.removeEventListener('resize', syncMobile);
+      window.removeEventListener('orientationchange', syncMobile);
+    };
+  }, []);
 
   const [selectedSampleId, setSelectedSampleId] = useState<string>(SHOWCASE_SAMPLES[0].id);
   const [jsonSource, setJsonSource] = useState<string>('');
@@ -198,38 +228,64 @@ export function App() {
   }, []);
 
   const toggleFullscreen = useCallback(() => {
-    const host = viewportHostRef.current;
+    const target = (isMobileView ? document.documentElement : viewportHostRef.current) as
+      | (HTMLElement & { webkitRequestFullscreen?: () => Promise<void> | void })
+      | null;
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    const activeFsEl = doc.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
+
     if (!isFullscreen) {
       setIsFullscreen(true);
       try {
-        if (host && document.fullscreenElement !== host) {
-          const p = host.requestFullscreen?.();
-          if (p && typeof p.catch === 'function') p.catch(() => {});
+        if (target && activeFsEl !== target) {
+          const fn = target.requestFullscreen ?? target.webkitRequestFullscreen;
+          const p = fn?.call(target);
+          if (p && typeof (p as Promise<void>).catch === 'function') {
+            (p as Promise<void>).catch(() => {});
+          }
         }
       } catch {
-        // Zen fullscreen layout stays active even if native Fullscreen API is blocked
+        // Zen fullscreen layout stays active even if native Fullscreen API is blocked (e.g. iOS Safari)
       }
     } else {
       setIsFullscreen(false);
       try {
-        if (document.fullscreenElement) {
-          const p = document.exitFullscreen?.();
-          if (p && typeof p.catch === 'function') p.catch(() => {});
+        if (activeFsEl) {
+          const exitFn = doc.exitFullscreen ?? doc.webkitExitFullscreen;
+          const p = exitFn?.call(doc);
+          if (p && typeof (p as Promise<void>).catch === 'function') {
+            (p as Promise<void>).catch(() => {});
+          }
         }
       } catch {
         // Ignore
       }
     }
+  }, [isFullscreen, isMobileView]);
+
+  useEffect(() => {
+    document.body.classList.toggle('mcbuild-fullscreen', isFullscreen);
+    return () => {
+      document.body.classList.remove('mcbuild-fullscreen');
+    };
   }, [isFullscreen]);
 
   useEffect(() => {
     const onFsChange = () => {
-      if (!document.fullscreenElement) {
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
+      if (!doc.fullscreenElement && !doc.webkitFullscreenElement) {
         setIsFullscreen(false);
       }
     };
     document.addEventListener('fullscreenchange', onFsChange);
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
+    document.addEventListener('webkitfullscreenchange', onFsChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      document.removeEventListener('webkitfullscreenchange', onFsChange);
+    };
   }, []);
 
   useEffect(() => {
@@ -1018,6 +1074,7 @@ export function App() {
           onToggleGrid={() => setShowGrid((g) => !g)}
           isMobileView={isMobileView}
           onToggleMobileView={() => {
+            userOverrodeMobileRef.current = true;
             ctrl?.exitPointerLock();
             ctrl?.releaseAllVirtualKeys();
             setIsMobileView((v) => !v);
@@ -1153,7 +1210,10 @@ export function App() {
               onChangeShaderSettings={updateShaderSettings}
               onCaptureScreenshot={handleCaptureScreenshot}
               onOpenExport={() => setExportOpen(true)}
+              isFullscreen={isFullscreen}
+              onToggleFullscreen={toggleFullscreen}
               onExitMobileView={() => {
+                userOverrodeMobileRef.current = true;
                 ctrl?.releaseAllVirtualKeys();
                 setIsMobileView(false);
               }}
