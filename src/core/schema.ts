@@ -440,6 +440,23 @@ export const PlaceInZoneOpSchema = z.object({
   ...BaseOpFields,
 });
 
+export const RoomTrimOpSchema = z.object({
+  op: z.literal('room_trim'),
+  zone: z.string().min(1).optional(),
+  floorBorderBlock: BlockSpecSchema.optional(),
+  baseboardBlock: BlockSpecSchema.optional(),
+  wainscotBlock: BlockSpecSchema.optional(),
+  wainscotHeight: z.number().int().min(1).max(3).default(1),
+  cornerPillarBlock: BlockSpecSchema.optional(),
+  ceilingBeamBlock: BlockSpecSchema.optional(),
+  beamAxis: z.enum(['x', 'z', 'auto']).default('auto'),
+  beamSpacing: z.number().int().min(2).max(8).default(3),
+  corniceStairsBlock: BlockSpecSchema.optional(),
+  skipOpenings: z.boolean().default(true),
+  skipWindows: z.boolean().default(true),
+  ...BaseOpFields,
+});
+
 export interface RepeatOp {
   op: 'repeat';
   count: Vec3Expr;
@@ -499,7 +516,8 @@ export type BuildOp =
   | z.infer<typeof ScatterOpSchema>
   | z.infer<typeof ClearanceOpSchema>
   | z.infer<typeof LayersOpSchema>
-  | z.infer<typeof PlaceInZoneOpSchema>;
+  | z.infer<typeof PlaceInZoneOpSchema>
+  | z.infer<typeof RoomTrimOpSchema>;
 
 /** Utility mapping an op schema type (with Vec3Expr/NumExpr) to concrete resolved numbers */
 export type ResolvedOp<T> = {
@@ -582,6 +600,7 @@ export const BuildOpSchema: z.ZodType<BuildOp, z.ZodTypeDef, unknown> = z.discri
   ClearanceOpSchema,
   LayersOpSchema,
   PlaceInZoneOpSchema,
+  RoomTrimOpSchema,
 ]);
 
 const OPENING_KIND_SYNONYMS: Record<

@@ -61,7 +61,7 @@ import {
   executeReplaceOp,
   executeScatterOp,
 } from './ops-composition.ts';
-import { executeLayersOp, executePlaceInZoneOp } from './ops-interior.ts';
+import { executeLayersOp, executePlaceInZoneOp, executeRoomTrimOp } from './ops-interior.ts';
 import { resolveAutoStates } from './auto-state.ts';
 
 export interface CompiledPassSnapshot {
@@ -326,6 +326,9 @@ function executeSingleOp(
       break;
     case 'place_in_zone':
       executePlaceInZoneOp(grid, op, ctx, seed, executeOpList);
+      break;
+    case 'room_trim':
+      executeRoomTrimOp(grid, op, ctx, seed);
       break;
     case 'repeat':
       executeRepeatOp(grid, op, ctx, seed, executeOpList);

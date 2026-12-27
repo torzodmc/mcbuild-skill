@@ -362,3 +362,104 @@ describe('Task 2: Live Zone Shell Analyzer & place_in_zone Auto-Anchor', () => {
     expect(g.isAir(6, lanternY + 2, 6)).toBe(false); // Directly attached to roof underside — NOT floating!
   });
 });
+
+describe('Task 3: Style-agnostic room_trim architectural surface helper', () => {
+  it('adds floor border, corner pillars, ceiling beams (auto-aligned axis), and inward cornice stairs while skipping doors, windows, and stairs', () => {
+    const bp = parseBuildBlueprint({
+      version: '1.2',
+      meta: { name: 'Room Trim Test', size: [14, 9, 12] },
+      zones: {
+        hall: {
+          kind: 'room',
+          floorY: 1,
+          from: [1, 1, 1],
+          to: [12, 6, 10],
+          openings: [{ id: 'front_door', pos: [6, 1, 10], facing: 'south', kind: 'door', connectsTo: 'exterior' }],
+        },
+      },
+      passes: [
+        {
+          id: 'p1_shell',
+          ops: [
+            { op: 'box', from: [1, 0, 1], to: [12, 0, 10], block: 'oak_planks' },
+            { op: 'box', from: [1, 1, 1], to: [12, 6, 10], block: 'calcite', mode: 'walls' },
+            { op: 'box', from: [1, 7, 1], to: [12, 7, 10], block: 'spruce_planks' },
+            { op: 'door', pos: [6, 1, 10], block: 'spruce_door', facing: 'south' },
+            // Window on North wall z=1 at x=5..7, y=2..3
+            { op: 'box', from: [5, 2, 1], to: [7, 3, 1], block: 'glass_pane' },
+            // Interior stairs near west wall
+            {
+              op: 'stairs_run',
+              from: [2, 1, 8],
+              direction: 'north',
+              steps: 3,
+              stairsBlock: 'spruce_stairs',
+            },
+          ],
+        },
+        {
+          id: 'p2_trim',
+          ops: [
+            {
+              op: 'room_trim',
+              zone: 'hall',
+              floorBorderBlock: 'stripped_spruce_log',
+              wainscotBlock: 'polished_deepslate',
+              wainscotHeight: 2,
+              cornerPillarBlock: 'stripped_dark_oak_log',
+              ceilingBeamBlock: 'stripped_spruce_log',
+              beamAxis: 'auto',
+              beamSpacing: 3,
+              corniceStairsBlock: 'spruce_stairs',
+            },
+          ],
+        },
+      ],
+    });
+
+    const compiled = compileBlueprint(bp, registry);
+    const g = compiled.grid;
+    expect(compiled.issues.filter((i) => i.severity === 'error')).toHaveLength(0);
+
+    // 1. Floor border placed at inner perimeter edge y=0 (floorY - 1)
+    expect(g.getName(2, 0, 2)).toBe('minecraft:stripped_spruce_log');
+    expect(g.getName(11, 0, 9)).toBe('minecraft:stripped_spruce_log');
+    // Interior center floor remains oak_planks
+    expect(g.getName(6, 0, 5)).toBe('minecraft:oak_planks');
+
+    // 2. Corner pillar placed at inner NE corner [11, 1..6, 2] with axis=y
+    expect(g.get(11, 1, 2).name).toBe('minecraft:stripped_dark_oak_log');
+    expect(g.get(11, 1, 2).properties.axis).toBe('y');
+    expect(g.get(11, 5, 2).name).toBe('minecraft:stripped_dark_oak_log');
+
+    // 3. Ceiling beams at y=6 (ceilY - 1) spanning shorter axis (Z: innerZ 2..9 = 8 vs innerX 2..11 = 10 -> axis='z')
+    let zAlignedBeams = 0;
+    for (let x = 3; x <= 10; x++) {
+      const st = g.get(x, 6, 5);
+      if (st.name === 'minecraft:stripped_spruce_log' && st.properties.axis === 'z') {
+        zAlignedBeams++;
+      }
+    }
+    expect(zAlignedBeams).toBeGreaterThanOrEqual(2);
+
+    // 4. Doorway [6, 1..2, 10] and its interior apron [6, 1..2, 9] completely unobstructed
+    expect(g.getName(6, 1, 10)).toBe('minecraft:spruce_door');
+    expect(g.isAir(6, 1, 9)).toBe(true);
+    expect(g.isAir(6, 2, 9)).toBe(true);
+
+    // 5. Window glass at [5..7, 2..3, 1] and its interior face [5..7, 2..3, 2] completely unobstructed!
+    expect(g.getName(6, 2, 1)).toBe('minecraft:glass_pane');
+    expect(g.isAir(6, 2, 2)).toBe(true);
+    expect(g.isAir(6, 3, 2)).toBe(true);
+
+    // 6. Stair treads at [2, 1, 8], [2, 2, 7], [2, 3, 6] completely preserved!
+    expect(g.getName(2, 1, 8)).toBe('minecraft:spruce_stairs');
+    expect(g.getName(2, 2, 7)).toBe('minecraft:spruce_stairs');
+    expect(g.getName(2, 3, 6)).toBe('minecraft:spruce_stairs');
+
+    // 7. Cornice upside-down stairs placed along solid East wall inner face (x=11, y=6) facing west (half=top)
+    const eastCornice = g.get(11, 6, 5);
+    expect(eastCornice.name).toBe('minecraft:spruce_stairs');
+    expect(eastCornice.properties.half).toBe('top');
+  });
+});

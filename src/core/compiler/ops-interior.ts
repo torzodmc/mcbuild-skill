@@ -6,6 +6,7 @@ import type {
   LayersOpSchema,
   PlaceInZoneOpSchema,
   ResolvedOp,
+  RoomTrimOpSchema,
   ZoneAnchorSchema,
 } from '../schema.ts';
 import type {
@@ -30,6 +31,7 @@ import { executePlaceOp, type OpRunnerFn } from './ops-composition.ts';
 
 type LayersOp = ResolvedOp<z.infer<typeof LayersOpSchema>>;
 type PlaceInZoneOpRaw = z.infer<typeof PlaceInZoneOpSchema>;
+type RoomTrimOpRaw = z.infer<typeof RoomTrimOpSchema>;
 export type ZoneAnchor = z.infer<typeof ZoneAnchorSchema>;
 
 export function isWindowBlockName(name: string): boolean {
@@ -656,5 +658,228 @@ export function executePlaceInZoneOp(
     );
   } finally {
     ctx.originOffset = prevOrigin;
+  }
+}
+
+/**
+ * Style-agnostic architectural surface trim inside a room zone:
+ * adds optional floor borders, corner pillars, wainscoting/baseboards,
+ * auto-aligned ceiling beams, and inward upside-down cornice stairs while
+ * automatically skipping doors, archways, windows, and staircases.
+ */
+export function executeRoomTrimOp(
+  grid: VoxelVolume,
+  op: RoomTrimOpRaw,
+  ctx: CompileContext,
+  seed: number
+): void {
+  const zoneName = op.zone ?? ctx.activeZoneName;
+  if (!zoneName) {
+    throw new Error(`room_trim requires "zone" when used outside an in_zone block.`);
+  }
+  const zone = ctx.resolvedZones[zoneName];
+  if (!zone) {
+    throw new Error(
+      `Unknown zone "${zoneName}" in room_trim. Defined zones: [${Object.keys(ctx.resolvedZones).join(', ')}]`
+    );
+  }
+
+  const shell = analyzeZoneShell(grid, zone);
+  const skipOpenings = op.skipOpenings !== false;
+  const skipWindows = op.skipWindows !== false;
+  const { innerMinX, innerMaxX, innerMinZ, innerMaxZ, floorY } = shell;
+  if (innerMinX > innerMaxX || innerMinZ > innerMaxZ) return;
+
+  const isBlockedXZ = (x: number, z: number, checkWin: boolean): boolean => {
+    const k = xzKey(x, z);
+    if (shell.stairKeys.has(k)) return true;
+    if (skipOpenings && shell.openingApronKeys.has(k)) return true;
+    if (checkWin && skipWindows && shell.windowAdjKeys.has(k)) return true;
+    return false;
+  };
+
+  // 1. Floor border inlay (replaces solid existing floor blocks at floorY - 1 around inner perimeter)
+  if (op.floorBorderBlock && floorY - 1 >= 0) {
+    const fy = floorY - 1;
+    for (let z = innerMinZ; z <= innerMaxZ; z++) {
+      for (let x = innerMinX; x <= innerMaxX; x++) {
+        const isEdge = x === innerMinX || x === innerMaxX || z === innerMinZ || z === innerMaxZ;
+        if (!isEdge) continue;
+        if (shell.stairKeys.has(xzKey(x, z))) continue;
+        if (!grid.inBounds(x, fy, z) || grid.isAir(x, fy, z)) continue;
+        const curName = grid.getName(x, fy, z);
+        if (isStairBlockName(curName) || isDoorOrOpeningBlockName(curName)) continue;
+        ctx.placeSpec(
+          grid,
+          x,
+          fy,
+          z,
+          op.floorBorderBlock,
+          seed ^ 0x101,
+          op.mask ?? 'only_solid',
+          undefined,
+          undefined,
+          'room_trim:floorBorder'
+        );
+      }
+    }
+  }
+
+  // 2. Corner pillars (axis=y at the 4 inner room corners, skipping openings/windows/stairs)
+  if (op.cornerPillarBlock) {
+    const corners: Array<[number, number]> = [
+      [innerMinX, innerMinZ],
+      [innerMaxX, innerMinZ],
+      [innerMinX, innerMaxZ],
+      [innerMaxX, innerMaxZ],
+    ];
+    for (const [cx, cz] of corners) {
+      if (isBlockedXZ(cx, cz, true)) continue;
+      const topY = Math.min(zone.to[1], shell.ceilingYAt(cx, cz) - 1);
+      for (let y = floorY; y <= topY; y++) {
+        if (!grid.inBounds(cx, y, cz)) continue;
+        if (isStairBlockName(grid.getName(cx, y, cz)) || isDoorOrOpeningBlockName(grid.getName(cx, y, cz))) {
+          continue;
+        }
+        ctx.placeSpec(
+          grid,
+          cx,
+          y,
+          cz,
+          op.cornerPillarBlock,
+          seed ^ 0x202,
+          op.mask ?? 'only_air',
+          { axis: 'y' },
+          ['axis'],
+          'room_trim:cornerPillar'
+        );
+      }
+    }
+  }
+
+  // 3. Baseboard / Wainscoting along inner wall faces (only_air so walls/stairs/doors remain untouched)
+  const trimSpec = op.wainscotBlock ?? op.baseboardBlock;
+  if (trimSpec) {
+    const trimH = op.wainscotBlock ? Math.max(1, Math.min(3, op.wainscotHeight ?? 1)) : 1;
+    const sides: HorizontalDir[] = ['north', 'south', 'west', 'east'];
+    for (const side of sides) {
+      const w = shell.walls[side];
+      if (!w.hasShellWall) continue;
+      const alongStart = side === 'north' || side === 'south' ? innerMinX : innerMinZ;
+      const alongEnd = side === 'north' || side === 'south' ? innerMaxX : innerMaxZ;
+      for (let u = alongStart; u <= alongEnd; u++) {
+        const x = side === 'north' || side === 'south' ? u : w.innerCoord;
+        const z = side === 'north' || side === 'south' ? w.innerCoord : u;
+        if (isBlockedXZ(x, z, false)) continue;
+        const winAdj = skipWindows && shell.windowAdjKeys.has(xzKey(x, z));
+        for (let dy = 0; dy < trimH; dy++) {
+          const y = floorY + dy;
+          if (winAdj && dy >= 1) continue; // Keep windowsill level or skip window panes completely
+          if (winAdj && grid.inBounds(side === 'north' || side === 'south' ? u : w.wallCoord, y, side === 'north' || side === 'south' ? w.wallCoord : u) && isWindowBlockName(grid.getName(side === 'north' || side === 'south' ? u : w.wallCoord, y, side === 'north' || side === 'south' ? w.wallCoord : u))) {
+            continue;
+          }
+          if (y >= shell.ceilingYAt(x, z)) continue;
+          ctx.placeSpec(
+            grid,
+            x,
+            y,
+            z,
+            trimSpec,
+            seed ^ 0x303,
+            op.mask ?? 'only_air',
+            undefined,
+            undefined,
+            'room_trim:wainscot'
+          );
+        }
+      }
+    }
+  }
+
+  // 4. Ceiling beams (auto-aligned axis spanning the shorter horizontal span when beamAxis='auto')
+  if (op.ceilingBeamBlock) {
+    const innerW = innerMaxX - innerMinX + 1;
+    const innerD = innerMaxZ - innerMinZ + 1;
+    const axis: 'x' | 'z' =
+      op.beamAxis === 'auto' ? (innerW <= innerD ? 'x' : 'z') : op.beamAxis ?? 'x';
+    const spacing = Math.max(2, Math.min(8, op.beamSpacing ?? 3));
+
+    if (axis === 'z') {
+      // Beams run North-South (along Z) spaced along X
+      for (let x = innerMinX + spacing - 1; x <= innerMaxX - 1; x += spacing) {
+        for (let z = innerMinZ; z <= innerMaxZ; z++) {
+          if (shell.stairKeys.has(xzKey(x, z))) continue;
+          const cy = shell.ceilingYAt(x, z);
+          if (cy - floorY < 4) continue; // Preserve >= 3 blocks standing headroom!
+          const by = cy - 1;
+          ctx.placeSpec(
+            grid,
+            x,
+            by,
+            z,
+            op.ceilingBeamBlock,
+            seed ^ 0x404,
+            op.mask ?? 'only_air',
+            { axis: 'z' },
+            ['axis'],
+            'room_trim:ceilingBeam'
+          );
+        }
+      }
+    } else {
+      // Beams run West-East (along X) spaced along Z
+      for (let z = innerMinZ + spacing - 1; z <= innerMaxZ - 1; z += spacing) {
+        for (let x = innerMinX; x <= innerMaxX; x++) {
+          if (shell.stairKeys.has(xzKey(x, z))) continue;
+          const cy = shell.ceilingYAt(x, z);
+          if (cy - floorY < 4) continue;
+          const by = cy - 1;
+          ctx.placeSpec(
+            grid,
+            x,
+            by,
+            z,
+            op.ceilingBeamBlock,
+            seed ^ 0x404,
+            op.mask ?? 'only_air',
+            { axis: 'x' },
+            ['axis'],
+            'room_trim:ceilingBeam'
+          );
+        }
+      }
+    }
+  }
+
+  // 5. Upper wall-ceiling cornice (upside-down stairs hugging solid walls)
+  if (op.corniceStairsBlock) {
+    const sides: HorizontalDir[] = ['north', 'south', 'west', 'east'];
+    for (const side of sides) {
+      const w = shell.walls[side];
+      if (!w.hasShellWall) continue;
+      const alongStart = side === 'north' || side === 'south' ? innerMinX : innerMinZ;
+      const alongEnd = side === 'north' || side === 'south' ? innerMaxX : innerMaxZ;
+      for (let u = alongStart; u <= alongEnd; u++) {
+        const x = side === 'north' || side === 'south' ? u : w.innerCoord;
+        const z = side === 'north' || side === 'south' ? w.innerCoord : u;
+        if (shell.stairKeys.has(xzKey(x, z))) continue;
+        if (skipWindows && shell.windowAdjKeys.has(xzKey(x, z))) continue;
+        const cy = shell.ceilingYAt(x, z);
+        if (cy - floorY < 4) continue;
+        const by = cy - 1;
+        ctx.placeSpec(
+          grid,
+          x,
+          by,
+          z,
+          op.corniceStairsBlock,
+          seed ^ 0x505,
+          op.mask ?? 'only_air',
+          { facing: side, half: 'top' },
+          ['facing', 'half'],
+          'room_trim:cornice'
+        );
+      }
+    }
   }
 }

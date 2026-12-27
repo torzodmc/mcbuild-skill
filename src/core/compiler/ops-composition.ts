@@ -125,6 +125,7 @@ export function offsetBuildOp(op: BuildOp, off: Vec3): BuildOp {
     case 'layers':
       return { ...op, at: shiftVecExpr(op.at, off) };
     case 'place_in_zone':
+    case 'room_trim':
       return op;
     case 'repeat':
       return {
