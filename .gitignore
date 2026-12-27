@@ -6,6 +6,5 @@ dist/
 .env.*
 coverage/
 *.tsbuildinfo
-scripts/mcbuild.mjs
 __pycache__/
 *.pyc

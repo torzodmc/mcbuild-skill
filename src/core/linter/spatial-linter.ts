@@ -334,6 +334,30 @@ export function lintSpatial(
       });
     }
 
+    // Check for accidental empty air hole directly above a wall-mounted door (y + 2)
+    if (!isTechnical && grid.inBounds(dx, dy + 2, dz) && isAirName(grid.getName(dx, dy + 2, dz))) {
+      const wallAlongX = door.facing === 'north' || door.facing === 'south';
+      const sideOffsets: Array<[number, number]> = wallAlongX ? [[-1, 0], [1, 0]] : [[0, -1], [0, 1]];
+      let solidFlanks = 0;
+      for (const [sdx, sdz] of sideOffsets) {
+        const sx2 = dx + sdx;
+        const sz2 = dz + sdz;
+        if (grid.inBounds(sx2, dy + 2, sz2) && isFullSolidCube(grid.get(sx2, dy + 2, sz2))) {
+          solidFlanks++;
+        }
+      }
+      if (solidFlanks >= 1) {
+        issues.push({
+          severity: 'error',
+          code: 'DOOR_HEADER_GAP',
+          pos: [dx, dy + 2, dz],
+          block: 'minecraft:air',
+          message: `Empty air gap at [${dx}, ${dy + 2}, ${dz}] directly above door at [${dx}, ${dy}, ${dz}].`,
+          suggestion: 'Keep wall lintel solid at door y+2 (carve only 2 blocks tall for standard doors, or specify lintelBlock on door op).',
+        });
+      }
+    }
+
     enqueueWalk(dx, dy, dz);
     enqueueWalk(dx + fx, dy, dz + fz);
     enqueueWalk(dx + fx, dy - 1, dz + fz);

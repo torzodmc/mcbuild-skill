@@ -171,7 +171,10 @@ export interface ZoneWallAnalysis {
 
 export interface ZoneShellAnalysis {
   zone: ResolvedZone;
+  /** True standing air Y directly above the floor slab */
   floorY: number;
+  /** Y coordinate of the solid floor slab directly beneath standing space */
+  floorDeckY: number;
   innerMinX: number;
   innerMaxX: number;
   innerMinZ: number;
@@ -219,18 +222,19 @@ function isCeilingBlocker(name: string): boolean {
 export function analyzeZoneShell(grid: VoxelVolume, zone: ResolvedZone): ZoneShellAnalysis {
   const [x0, y0, z0] = zone.from;
   const [x1, y1, z1] = zone.to;
-  const floorY = zone.floorY ?? y0;
-  const scanTopY = Math.min(grid.size[1] - 1, Math.max(y1, floorY + 2));
-  const wallCheckTopY = Math.min(scanTopY, floorY + 2);
+  const rawFloorY = zone.floorY ?? y0;
+  const scanTopY = Math.min(grid.size[1] - 1, Math.max(y1, rawFloorY + 2));
 
-  // Detect whether each of the 4 zone perimeter boundaries contains an actual shell wall
+  // First detect rough inner horizontal bounds at rawFloorY + 1 (always above floor slab!)
+  const probeWallTopY = Math.min(scanTopY, rawFloorY + 3);
+  const probeWallStartY = Math.min(probeWallTopY, rawFloorY + 1);
   const hasWallOnPlane = (side: HorizontalDir): boolean => {
     let total = 0;
     let nonAir = 0;
     if (side === 'north' || side === 'south') {
       const wz = side === 'north' ? z0 : z1;
       for (let x = x0 + 1; x <= x1 - 1; x++) {
-        for (let y = floorY; y <= wallCheckTopY; y++) {
+        for (let y = probeWallStartY; y <= probeWallTopY; y++) {
           total++;
           if (grid.inBounds(x, y, wz) && !grid.isAir(x, y, wz)) nonAir++;
         }
@@ -238,7 +242,7 @@ export function analyzeZoneShell(grid: VoxelVolume, zone: ResolvedZone): ZoneShe
     } else {
       const wx = side === 'west' ? x0 : x1;
       for (let z = z0 + 1; z <= z1 - 1; z++) {
-        for (let y = floorY; y <= wallCheckTopY; y++) {
+        for (let y = probeWallStartY; y <= probeWallTopY; y++) {
           total++;
           if (grid.inBounds(wx, y, z) && !grid.isAir(wx, y, z)) nonAir++;
         }
@@ -256,6 +260,35 @@ export function analyzeZoneShell(grid: VoxelVolume, zone: ResolvedZone): ZoneShe
   const innerMaxX = hasEast ? x1 - 1 : x1;
   const innerMinZ = hasNorth ? z0 + 1 : z0;
   const innerMaxZ = hasSouth ? z1 - 1 : z1;
+
+  // Auto-detect whether rawFloorY is the SOLID floor deck or the STANDING air above it!
+  let floorDeckY = rawFloorY - 1;
+  let floorY = rawFloorY;
+  {
+    let sampleTotal = 0;
+    let solidAtRaw = 0;
+    let passableAboveRaw = 0;
+    for (let z = innerMinZ; z <= innerMaxZ; z++) {
+      for (let x = innerMinX; x <= innerMaxX; x++) {
+        if (!grid.inBounds(x, rawFloorY, z)) continue;
+        sampleTotal++;
+        const stRaw = grid.get(x, rawFloorY, z);
+        if (!isAirName(stRaw.name) && !stRaw.name.endsWith('_carpet') && !isDoorOrOpeningBlockName(stRaw.name)) {
+          solidAtRaw++;
+        }
+        if (grid.inBounds(x, rawFloorY + 1, z)) {
+          const stAbove = grid.get(x, rawFloorY + 1, z);
+          if (isAirName(stAbove.name) || stAbove.name.endsWith('_carpet')) {
+            passableAboveRaw++;
+          }
+        }
+      }
+    }
+    if (sampleTotal > 0 && solidAtRaw / sampleTotal >= 0.5 && passableAboveRaw / sampleTotal >= 0.5) {
+      floorDeckY = rawFloorY;
+      floorY = rawFloorY + 1;
+    }
+  }
 
   const windowAdjKeys = new Set<string>();
   const openingApronKeys = new Set<string>();
@@ -466,6 +499,7 @@ export function analyzeZoneShell(grid: VoxelVolume, zone: ResolvedZone): ZoneShe
   return {
     zone,
     floorY,
+    floorDeckY,
     innerMinX,
     innerMaxX,
     innerMinZ,
@@ -565,6 +599,23 @@ export function executePlaceInZoneOp(
   let az = alignCoord(shell.innerMinZ, shell.innerMaxZ, rd);
   let ay = shell.floorY + yOffset;
 
+  // Grounding guard: if AI passed yOffset > 0 trying to compensate for floorY=deckY and the piece would float in air, snap it onto the real floor!
+  if (op.anchor !== 'ceiling_center' && !op.allowFloating && yOffset > 0 && ay > shell.floorY) {
+    let anySupportBelow = false;
+    for (let dz = 0; dz < rd && !anySupportBelow; dz++) {
+      for (let dx = 0; dx < rw && !anySupportBelow; dx++) {
+        const sx = ax + dx;
+        const sz = az + dz;
+        if (grid.inBounds(sx, ay - 1, sz) && !grid.isAir(sx, ay - 1, sz)) {
+          anySupportBelow = true;
+        }
+      }
+    }
+    if (!anySupportBelow) {
+      ay = shell.floorY;
+    }
+  }
+
   switch (op.anchor) {
     case 'north_wall':
       az = shell.innerMinZ + inset;
@@ -625,7 +676,9 @@ export function executePlaceInZoneOp(
     }
     for (let dz = 0; dz < rd; dz++) {
       for (let dx = 0; dx < rw; dx++) {
-        const key = xzKey(candX + dx, candZ + dz);
+        const wx = candX + dx;
+        const wz = candZ + dz;
+        const key = xzKey(wx, wz);
         if (avoidOpenings && (shell.openingApronKeys.has(key) || shell.stairKeys.has(key))) {
           return 'opening_or_stair';
         }
@@ -633,6 +686,15 @@ export function executePlaceInZoneOp(
           // Only conflict if the component rises up to window height (floorY + 1 or higher)
           if (ay + rh - 1 >= shell.floorY + 1) {
             return 'window';
+          }
+        }
+        // 3D Occupancy check: prevent mashing two pieces on top of each other into messy rubble!
+        for (let dy = 0; dy < rh; dy++) {
+          const wy = ay + dy;
+          if (!grid.inBounds(wx, wy, wz)) continue;
+          const existing = grid.getName(wx, wy, wz);
+          if (!isAirName(existing) && !existing.endsWith('_carpet')) {
+            return 'existing_furniture';
           }
         }
       }
@@ -657,6 +719,20 @@ export function executePlaceInZoneOp(
         if (hasConflictAt(cx, cz) === null) {
           finalX = cx;
           finalZ = cz;
+          conflict = null;
+          found = true;
+          break;
+        }
+      }
+    }
+  } else if (conflict === 'existing_furniture' && op.anchor === 'center') {
+    const maxRad = Math.max(shell.innerMaxX - shell.innerMinX, shell.innerMaxZ - shell.innerMinZ);
+    let found = false;
+    for (let r = 1; r <= maxRad && !found; r++) {
+      for (const [dx, dz] of [[r, 0], [-r, 0], [0, r], [0, -r], [r, r], [-r, r], [r, -r], [-r, -r]]) {
+        if (hasConflictAt(ax + dx, az + dz) === null) {
+          finalX = ax + dx;
+          finalZ = az + dz;
           conflict = null;
           found = true;
           break;
@@ -737,9 +813,9 @@ export function executeRoomTrimOp(
     return false;
   };
 
-  // 1. Floor border inlay (replaces solid existing floor blocks at floorY - 1 around inner perimeter)
-  if (op.floorBorderBlock && floorY - 1 >= 0) {
-    const fy = floorY - 1;
+  // 1. Floor border inlay (replaces solid existing floor blocks at shell.floorDeckY around inner perimeter)
+  if (op.floorBorderBlock && shell.floorDeckY >= 0) {
+    const fy = shell.floorDeckY;
     for (let z = innerMinZ; z <= innerMaxZ; z++) {
       for (let x = innerMinX; x <= innerMaxX; x++) {
         const isEdge = x === innerMinX || x === innerMaxX || z === innerMinZ || z === innerMaxZ;

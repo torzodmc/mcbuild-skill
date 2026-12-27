@@ -1113,6 +1113,8 @@ class PurePythonBlueprintValidator:
             self.validate_enum(op.get("facing"), HORIZONTAL_DIRS, file_label, f"{path}.facing", "facing")
             if "hinge" in op:
                 self.validate_enum(op["hinge"], {"left", "right"}, file_label, f"{path}.hinge", "hinge")
+            if "lintelBlock" in op:
+                self.validate_block_spec(op["lintelBlock"], palettes, file_label, f"{path}.lintelBlock")
         elif kind == "bed":
             self.validate_vec3_expr(op.get("footPos"), scope, file_label, f"{path}.footPos")
             self.validate_enum(op.get("facing"), HORIZONTAL_DIRS, file_label, f"{path}.facing", "facing")
@@ -2144,9 +2146,9 @@ def find_node_cli(script_dir: Path) -> tuple[str, Path] | None:
     return None
 
 
-def run_node_validate(node_bin: str, cli_path: Path, master_path: Path, strict_lint: bool = False) -> tuple[bool, str]:
+def run_node_validate(node_bin: str, cli_path: Path, master_path: Path, compile_only: bool = False) -> tuple[bool, str]:
     cmd = [node_bin, str(cli_path), "validate", str(master_path)]
-    if not strict_lint:
+    if compile_only:
         cmd.append("--compile-only")
     proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     combined = "\n".join(p.strip() for p in (proc.stderr, proc.stdout) if p and p.strip())
@@ -2317,7 +2319,12 @@ def main() -> int:
     parser.add_argument(
         "--strict-lint",
         action="store_true",
-        help="Also fail on physics/redstone/spatial lint errors when Node CLI is available.",
+        help="(Default when Node CLI is available) Fail on physics/redstone/spatial lint errors.",
+    )
+    parser.add_argument(
+        "--compile-only",
+        action="store_true",
+        help="Only check JSON schema & compilation without physics/spatial lint checks.",
     )
     parser.add_argument(
         "--python-only",
@@ -2379,7 +2386,7 @@ def main() -> int:
         use_node = node_cli is not None and not warnings
         if use_node and node_cli is not None:
             node_bin, cli_path = node_cli
-            ok, output = run_node_validate(node_bin, cli_path, master_path, strict_lint=args.strict_lint)
+            ok, output = run_node_validate(node_bin, cli_path, master_path, compile_only=args.compile_only)
             if not ok:
                 return fail_without_html([], extra_block=output)
             validator_used = f"node ({cli_path.name})"

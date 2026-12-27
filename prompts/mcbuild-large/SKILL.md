@@ -25,14 +25,9 @@ fi
 ```
 *(Windows PowerShell 5.1: NEVER use `&&`; chain native commands with `; if ($LASTEXITCODE -eq 0) { ... }`.)*
 
-### Path A — Full CLI, Seam QA, PNG Visual Inspection & Multi-Region Exports *(Recommended if Node.js 20+ is available)*
-```bash
-cd mcbuild-skill
-npm install
-npm run build:skill
-cd ..
-```
-Now you have the full sparse `16×16×16` chunk compiler, seam/socket QA linter, wireframe/overview/focus PNG renderer, `snap` eye-level perspective camera, multi-region `.litematic` / `.schem` exporter, `blocks` lookup, and offline HTML viewer generator (`mcbuild-skill/scripts/mcbuild.mjs`).
+### Path A — Instant Full CLI, Seam QA, PNG Visual Inspection & Multi-Region Exports *(ZERO `npm install` needed if Node.js 18+ is available!)*
+`mcbuild-skill/scripts/mcbuild.mjs`, `mcbuild-skill/public/mcmeta/blocks.json`, and `mcbuild-skill/tools/standalone-template.html` are **ALREADY pre-built inside the cloned repo** — run `node mcbuild-skill/scripts/mcbuild.mjs ...` immediately with zero install!
+Now you have the full sparse `16×16×16` chunk compiler, seam/socket QA linter, `room-map` scanner, wireframe/overview/focus/interiors PNG renderer, `snap` eye-level perspective camera, multi-region `.litematic` / `.schem` exporter, `blocks` lookup, and offline HTML viewer generator (`mcbuild-skill/scripts/mcbuild.mjs`).
 
 ### Path B — Instant Python-Only Stitcher *(Zero Node.js / zero `npm install` needed!)*
 Both `mcbuild-skill/tools/stitch_to_html.py` and `mcbuild-skill/tools/standalone-template.html` are already inside the cloned repo! Run:

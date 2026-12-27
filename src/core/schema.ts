@@ -213,6 +213,7 @@ export const SpiralStairsOpSchema = z.object({
   clockwise: z.boolean().default(true),
   stepsPerTurn: z.number().int().min(6).max(16).optional(),
   floors: z.array(z.number().int()).optional(),
+  exitDirs: z.array(HorizontalDirSchema).optional(),
   railingBlock: BlockSpecSchema.optional(),
   protectClearance: z.boolean().optional(),
   startAngle: z.number().optional(),
@@ -229,6 +230,8 @@ export const DoorOpSchema = z.object({
   facing: HorizontalDirSchema,
   hinge: z.enum(['left', 'right']).default('left'),
   open: z.boolean().default(false),
+  lintelBlock: BlockSpecSchema.optional(),
+  openHeader: z.boolean().optional(),
   ...BaseOpFields,
 });
 
@@ -437,6 +440,7 @@ export const PlaceInZoneOpSchema = z.object({
   mirror: MirrorAxisSchema.default('none'),
   avoidOpenings: z.boolean().default(true),
   avoidWindows: z.boolean().default(true),
+  allowFloating: z.boolean().optional(),
   ...BaseOpFields,
 });
 

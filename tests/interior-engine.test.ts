@@ -508,3 +508,188 @@ describe('Task 3: Style-agnostic room_trim architectural surface helper', () => 
     expect(compiled.grid.getName(5, 1, 2)).toBe('minecraft:bricks');
   });
 });
+
+describe('Real-World Interior Regression Fixes (Stairs, Doors, FloorY, Occupancy)', () => {
+  it('spiral_stairs reaches top floor in floors[] and opens clean landings toward every adjacent room doorway without railing blocking exits', () => {
+    const bp = parseBuildBlueprint({
+      version: '1.2',
+      meta: { name: 'Multi-Floor Spiral Tower', size: [18, 22, 20] },
+      zones: {
+        stairwell: {
+          kind: 'stairwell',
+          floorY: 1,
+          from: [6, 1, 2],
+          to: [10, 18, 6],
+          openings: [
+            { id: 'sw_f1', pos: [8, 2, 6], facing: 'south', kind: 'stair_exit', connectsTo: 'floor1' },
+            { id: 'sw_f2', pos: [8, 9, 6], facing: 'south', kind: 'stair_exit', connectsTo: 'floor2' },
+            { id: 'sw_f3', pos: [8, 16, 6], facing: 'south', kind: 'stair_exit', connectsTo: 'floor3' },
+          ],
+        },
+        floor1: { kind: 'room', floorY: 2, from: [3, 2, 7], to: [13, 7, 15] },
+        floor2: { kind: 'room', floorY: 9, from: [3, 9, 7], to: [13, 14, 15] },
+        floor3: { kind: 'room', floorY: 16, from: [3, 16, 7], to: [13, 20, 15] },
+      },
+      passes: [
+        {
+          id: 'p1',
+          ops: [
+            // 3 stacked rooms + attached north stairwell shaft
+            { op: 'box', from: [3, 1, 7], to: [13, 1, 15], block: 'oak_planks' },
+            { op: 'box', from: [3, 8, 7], to: [13, 8, 15], block: 'oak_planks' },
+            { op: 'box', from: [3, 15, 7], to: [13, 15, 15], block: 'oak_planks' },
+            { op: 'box', from: [3, 2, 7], to: [13, 20, 15], block: 'stone_bricks', mode: 'walls' },
+            { op: 'box', from: [5, 1, 1], to: [11, 20, 7], block: 'stone_bricks', mode: 'walls' },
+            // Front door on floor 1 south wall
+            { op: 'door', pos: [8, 2, 15], block: 'oak_door', facing: 'south' },
+            // Archways connecting stairwell south wall (z=7) to all 3 floors
+            { op: 'box', from: [7, 2, 7], to: [9, 4, 7], block: 'air' },
+            { op: 'box', from: [7, 9, 7], to: [9, 11, 7], block: 'air' },
+            { op: 'box', from: [7, 16, 7], to: [9, 18, 7], block: 'air' },
+            // Spiral stair from y=1 height=14 with floors=[1, 8, 15] (1 + 14 = 15!)
+            {
+              op: 'spiral_stairs',
+              center: [8, 1, 4],
+              height: 14,
+              radius: 2,
+              clockwise: true,
+              stepsPerTurn: 8,
+              floors: [1, 8, 15],
+              pillarBlock: 'polished_tuff',
+              stairsBlock: 'spruce_stairs',
+              slabBlock: 'spruce_slab',
+              railingBlock: 'iron_bars',
+              protectClearance: true,
+            },
+          ],
+        },
+      ],
+    });
+
+    const compiled = compileBlueprint(bp, registry);
+    const g = compiled.grid;
+    // Top floor y=15 MUST have a solid landing leading to south exit z=6..7, with NO iron_bars blocking [8, 16, 6..7]!
+    expect(g.isAir(8, 15, 6)).toBe(false);
+    expect(g.isAir(8, 16, 6)).toBe(true);
+    expect(g.isAir(8, 17, 6)).toBe(true);
+    // Floor 2 landing at y=8 MUST bridge to south exit z=6 with clear headroom and NO iron_bars blocking it!
+    expect(g.isAir(8, 8, 6)).toBe(false);
+    expect(g.isAir(8, 9, 6)).toBe(true);
+    expect(g.isAir(8, 10, 6)).toBe(true);
+  });
+
+  it('auto-seals accidental 1-block air gaps above wall-mounted doors instead of leaving empty holes over doors', () => {
+    const bp = parseBuildBlueprint({
+      version: '1.2',
+      meta: { name: 'Door Header Seal', size: [12, 8, 12] },
+      passes: [
+        {
+          id: 'p1',
+          ops: [
+            { op: 'box', from: [1, 0, 1], to: [10, 0, 10], block: 'oak_planks' },
+            { op: 'box', from: [1, 1, 1], to: [10, 5, 10], block: 'stone_bricks', mode: 'walls' },
+            // Carve an oversized 3-tall hole (y=1..3) for a 2-tall double door (classic AI bug!)
+            { op: 'box', from: [5, 1, 10], to: [6, 3, 10], block: 'air' },
+            { op: 'door', pos: [5, 1, 10], block: 'spruce_door', facing: 'south', hinge: 'left' },
+            { op: 'door', pos: [6, 1, 10], block: 'spruce_door', facing: 'south', hinge: 'right' },
+          ],
+        },
+      ],
+    });
+
+    const compiled = compileBlueprint(bp, registry);
+    const g = compiled.grid;
+    expect(g.getName(5, 1, 10)).toBe('minecraft:spruce_door');
+    expect(g.getName(5, 2, 10)).toBe('minecraft:spruce_door');
+    // Header at y=3 above BOTH doors must be sealed cleanly with flanking wall block (stone_bricks), NOT left as empty air!
+    expect(g.getName(5, 3, 10)).toBe('minecraft:stone_bricks');
+    expect(g.getName(6, 3, 10)).toBe('minecraft:stone_bricks');
+  });
+
+  it('auto-detects solid floor deck when AI sets zone.floorY to the slab Y and prevents sunk or floating furniture', () => {
+    const bp = parseBuildBlueprint({
+      version: '1.2',
+      meta: { name: 'FloorY Auto-Detect', size: [12, 8, 12] },
+      zones: {
+        // AI sets floorY=2 and from.y=2, where y=2 IS the solid oak_planks floor slab!
+        study: { kind: 'room', floorY: 2, from: [1, 2, 1], to: [10, 6, 10] },
+      },
+      components: {
+        desk: {
+          front: 'south',
+          key: { P: 'spruce_planks', L: 'lantern' },
+          layers: [['PPP'], ['.L.']],
+        },
+      },
+      passes: [
+        {
+          id: 'p1',
+          ops: [
+            { op: 'box', from: [1, 2, 1], to: [10, 2, 10], block: 'oak_planks' },
+            { op: 'box', from: [1, 3, 1], to: [10, 6, 10], block: 'calcite', mode: 'walls' },
+            { op: 'box', from: [1, 7, 1], to: [10, 7, 10], block: 'spruce_planks' },
+            {
+              op: 'room_trim',
+              zone: 'study',
+              floorBorderBlock: 'dark_oak_planks',
+            },
+            {
+              op: 'place_in_zone',
+              zone: 'study',
+              component: 'desk',
+              anchor: 'north_wall',
+              align: 'center',
+            },
+          ],
+        },
+      ],
+    });
+
+    const compiled = compileBlueprint(bp, registry);
+    const g = compiled.grid;
+    // Floor border replaced the actual floor slab at y=2 (NOT y=1 below!)
+    expect(g.getName(2, 2, 2)).toBe('minecraft:dark_oak_planks');
+    expect(g.isAir(2, 1, 2)).toBe(true);
+    // Desk sits cleanly ON TOP of the floor slab at y=3 (NOT sunk into y=2 and NOT floating at y=4!)
+    expect(g.getName(5, 3, 2)).toBe('minecraft:spruce_planks');
+    expect(g.getName(5, 4, 2)).toBe('minecraft:lantern');
+  });
+
+  it('prevents place_in_zone from stacking multiple pieces on top of each other by nudging to unoccupied space', () => {
+    const bp = parseBuildBlueprint({
+      version: '1.2',
+      meta: { name: 'No Overlap Piles', size: [14, 8, 12] },
+      zones: {
+        hall: { kind: 'room', floorY: 1, from: [1, 1, 1], to: [12, 5, 10] },
+      },
+      components: {
+        unitA: { front: 'south', key: { A: 'bookshelf' }, layers: [['AA'], ['AA']] },
+        unitB: { front: 'south', key: { B: 'barrel' }, layers: [['BB'], ['BB']] },
+      },
+      passes: [
+        {
+          id: 'p1',
+          ops: [
+            { op: 'box', from: [1, 0, 1], to: [12, 0, 10], block: 'oak_planks' },
+            { op: 'box', from: [1, 1, 1], to: [12, 5, 10], block: 'calcite', mode: 'walls' },
+            { op: 'box', from: [1, 6, 1], to: [12, 6, 10], block: 'spruce_planks' },
+            // Both request north_wall center — second MUST slide beside first, NOT overwrite/mash into it!
+            { op: 'place_in_zone', zone: 'hall', component: 'unitA', anchor: 'north_wall', align: 'center' },
+            { op: 'place_in_zone', zone: 'hall', component: 'unitB', anchor: 'north_wall', align: 'center' },
+          ],
+        },
+      ],
+    });
+
+    const compiled = compileBlueprint(bp, registry);
+    const g = compiled.grid;
+    let shelves = 0;
+    let barrels = 0;
+    for (let x = 2; x <= 11; x++) {
+      if (g.getName(x, 1, 2) === 'minecraft:bookshelf') shelves++;
+      if (g.getName(x, 1, 2) === 'minecraft:barrel') barrels++;
+    }
+    expect(shelves).toBe(2);
+    expect(barrels).toBe(2);
+  });
+});

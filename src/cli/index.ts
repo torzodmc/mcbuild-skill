@@ -279,10 +279,12 @@ function createStandaloneHtmlViewer(
   absOut: string,
   engineRoot: string
 ): void {
-  const templatePath = join(engineRoot, 'dist', 'standalone-template.html');
+  const distTemplate = join(engineRoot, 'dist', 'standalone-template.html');
+  const toolsTemplate = join(engineRoot, 'tools', 'standalone-template.html');
+  const templatePath = existsSync(distTemplate) ? distTemplate : toolsTemplate;
   if (!existsSync(templatePath)) {
     throw new Error(
-      `Missing offline HTML viewer template at "${templatePath}". Run "npm run build:offline" first.`
+      `Missing offline HTML viewer template at "${distTemplate}" or "${toolsTemplate}". Run "npm run build:offline" first.`
     );
   }
 

@@ -149,6 +149,7 @@ Explain briefly to the user:
 
 ### Unlimited-Creativity Interior Ops (`v1.2`)
 - **`layers` (Visual 3D ASCII Drawing — works standalone OR as shorthand `components` `{ front, key, layers }`):**
+  **CRITICAL AXIS ORDER:** Outer array = **Y slices bottom-to-top** (`layers[0]` = bottom floor layer, `layers[1]` = 1 block higher, `layers[2]` = top). Inner array = **Z rows North-to-South**. String chars = **X West-to-East**. Never put vertical height slices inside one inner array!
   ```json
   "components": {
     "custom_hearth": {
@@ -162,9 +163,9 @@ Explain briefly to the user:
     }
   }
   ```
-  `layers[dy][dz][dx]` bottom-to-top; `.` or space = skip, `_` = explicit air carve. Also usable inline: `{ "op": "layers", "at": [...], "key": {...}, "layers": [...], "rotate": 0|90|180|270, "mirror": "none"|"x"|"z" }`.
-- **`place_in_zone` (Auto-Rotate, Wall/Corner/Sloped-Ceiling Snap & Window/Door Avoidance):**
-  `{ "op": "place_in_zone", "zone": "living", "component": "custom_hearth", "anchor": "north_wall"|"south_wall"|"east_wall"|"west_wall"|"nw_corner"|"ne_corner"|"sw_corner"|"se_corner"|"center"|"ceiling_center", "align": "start"|"center"|"end", "offsetAlong": 0, "inset": 0, "yOffset": 0, "avoidWindows": true, "avoidOpenings": true }` (`zone` optional inside `in_zone`!).
+  `.` or space = skip, `_` = explicit air carve. Also usable inline: `{ "op": "layers", "at": [...], "key": {...}, "layers": [...], "rotate": 0|90|180|270, "mirror": "none"|"x"|"z" }`.
+- **`place_in_zone` (Auto-Rotate, Wall/Corner/Sloped-Ceiling Snap, Window/Door & Occupancy Collision Guard):**
+  `{ "op": "place_in_zone", "zone": "living", "component": "custom_hearth", "anchor": "north_wall"|"south_wall"|"east_wall"|"west_wall"|"nw_corner"|"ne_corner"|"sw_corner"|"se_corner"|"center"|"ceiling_center", "align": "start"|"center"|"end", "offsetAlong": 0, "inset": 0, "yOffset": 0, "avoidWindows": true, "avoidOpenings": true }` *(Auto-detects floor slab vs standing air `floorY` and nudges past existing furniture so pieces never collide into piles!)*
 - **`room_trim` (Style-Agnostic Interior Surface Helper — skips doors, windows & stairs automatically):**
   `{ "op": "room_trim", "zone": "living", "floorBorderBlock": "...", "wainscotBlock": "...", "wainscotHeight": 1, "cornerPillarBlock": "...", "ceilingBeamBlock": "...", "beamAxis": "auto"|"x"|"z", "beamSpacing": 3, "corniceStairsBlock": "..." }`.
 

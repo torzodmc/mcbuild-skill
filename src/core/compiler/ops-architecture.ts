@@ -764,11 +764,78 @@ export function executeSpiralStairsOp(
   const protect = op.protectClearance !== false;
   const startAngleRad = ((op.startAngle ?? 0) * Math.PI) / 180;
   const floorSet = new Set<number>(op.floors ?? []);
+  const maxFloorDy =
+    op.floors && op.floors.length > 0
+      ? Math.max(...op.floors.map((fy) => fy - cy))
+      : -1;
+  const totalLevels = Math.max(op.height, maxFloorDy + 1);
 
   // Central pillar
-  for (let dy = 0; dy < op.height; dy++) {
+  for (let dy = 0; dy < totalLevels; dy++) {
     ctx.placeSpec(grid, cx, cy + dy, cz, op.pillarBlock, seed, op.mask, undefined, undefined, 'spiral_stairs');
   }
+
+  // Pre-collect zone opening targets near this stairwell so floor landings ALWAYS bridge cleanly into rooms!
+  const detectExitDirsAtFloor = (stepY: number): HorizontalDir[] => {
+    if (op.exitDirs && op.exitDirs.length > 0) return op.exitDirs;
+    const dirs = new Set<HorizontalDir>();
+    const cardinals: Array<{ dir: HorizontalDir; dx: number; dz: number }> = [
+      { dir: 'north', dx: 0, dz: -1 },
+      { dir: 'south', dx: 0, dz: 1 },
+      { dir: 'east', dx: 1, dz: 0 },
+      { dir: 'west', dx: -1, dz: 0 },
+    ];
+
+    // 1. Check declared zone openings near stepY / stepY+1 around the stairwell perimeter
+    for (const z of Object.values(ctx.resolvedZones)) {
+      for (const opn of z.openings ?? []) {
+        if (opn.kind === 'window') continue;
+        if (Math.abs(opn.pos[1] - (stepY + 1)) > 1 && Math.abs(opn.pos[1] - stepY) > 1) continue;
+        const ox = opn.pos[0] - cx;
+        const oz = opn.pos[2] - cz;
+        if (Math.hypot(ox, oz) > radius + 3.5) continue;
+        if (Math.abs(ox) >= Math.abs(oz)) {
+          dirs.add(ox >= 0 ? 'east' : 'west');
+        } else {
+          dirs.add(oz >= 0 ? 'south' : 'north');
+        }
+      }
+    }
+
+    // 2. If enclosed in a stairwell shaft (>= 2 solid wall sides), also detect carved archways/doors through the shaft wall
+    let solidSides = 0;
+    const openCandidates: HorizontalDir[] = [];
+    for (const c of cardinals) {
+      let wallBlocked = false;
+      let hasOpening = false;
+      for (const dist of [radius + 1, radius + 2]) {
+        const ex = cx + c.dx * dist;
+        const ez = cz + c.dz * dist;
+        if (!grid.inBounds(ex, stepY + 1, ez) || !grid.inBounds(ex, stepY + 2, ez)) continue;
+        const b1 = grid.getName(ex, stepY + 1, ez);
+        const b2 = grid.getName(ex, stepY + 2, ez);
+        const pass1 = b1 === 'minecraft:air' || b1.endsWith('_door');
+        const pass2 = b2 === 'minecraft:air' || b2.endsWith('_door');
+        const hasRoomFloor =
+          grid.inBounds(cx + c.dx * (radius + 2), stepY, cz + c.dz * (radius + 2)) &&
+          !grid.isAir(cx + c.dx * (radius + 2), stepY, cz + c.dz * (radius + 2));
+        if (!pass1 || !pass2) {
+          wallBlocked = true;
+          break;
+        }
+        if (pass1 && pass2 && hasRoomFloor) {
+          hasOpening = true;
+        }
+      }
+      if (wallBlocked) solidSides++;
+      else if (hasOpening) openCandidates.push(c.dir);
+    }
+    if (solidSides >= 2) {
+      for (const d of openCandidates) dirs.add(d);
+    }
+
+    return Array.from(dirs);
+  };
 
   // Partition ALL annular integer offsets inside radius into gap-free angular sectors
   interface AnnularCell {
@@ -801,7 +868,13 @@ export function executeSpiralStairsOp(
     }
   }
 
-  for (let dy = 0; dy < op.height; dy++) {
+  // Track exit doorway clearance columns so railings NEVER block floor exits
+  const exitClearKeys = new Set<string>();
+  // Defer headroom clearance registration until after all landings & exit bridges are placed
+  // so earlier lower treads never block the spiral's own upper floor landings!
+  const deferredClearances: Array<[number, number, number, string]> = [];
+
+  for (let dy = 0; dy < totalLevels; dy++) {
     const s = dy % stepsPerTurn;
     const stepY = cy + dy;
     const cells = sectors[s];
@@ -811,11 +884,11 @@ export function executeSpiralStairsOp(
       const tx = cx + cell.dx;
       const tz = cz + cell.dz;
 
-      // Clear & protect 3-block vertical shaft headroom above every walkable step
+      // Clear 3-block vertical shaft headroom above every walkable step
       for (let h = 1; h <= 3; h++) {
         ctx.placeState(grid, tx, stepY + h, tz, AIR_STATE, undefined, undefined, 'spiral_stairs');
         if (protect) {
-          ctx.registerClearance(grid, tx, stepY + h, tz, 'spiral_stairs headroom', 'block');
+          deferredClearances.push([tx, stepY + h, tz, 'spiral_stairs headroom']);
         }
       }
 
@@ -879,43 +952,136 @@ export function executeSpiralStairsOp(
       }
     }
 
-    // Extend radial exit landing outward by 1 block when floor landing is marked
+    // Build connected floor landing deck bridging cleanly from the spiral tread to EVERY detected room exit!
     if (isFloorLanding) {
-      const midAngle = ((s + 0.5) / stepsPerTurn) * Math.PI * 2;
-      const effAngle = (cw ? midAngle : -midAngle) + startAngleRad;
-      const ex = cx + Math.round(Math.sin(effAngle) * (radius + 1));
-      const ez = cz + Math.round(-Math.cos(effAngle) * (radius + 1));
       const bridgeBlock = op.slabBlock ?? op.pillarBlock;
-      ctx.placeSpec(
-        grid,
-        ex,
-        stepY,
-        ez,
-        bridgeBlock,
-        seed,
-        op.mask,
-        op.slabBlock ? { type: 'double' } : undefined,
-        op.slabBlock ? ['type'] : undefined,
-        'spiral_stairs(exit)'
-      );
-      for (let h = 1; h <= 3; h++) {
-        ctx.placeState(grid, ex, stepY + h, ez, AIR_STATE, undefined, undefined, 'spiral_stairs(exit)');
-        if (protect) {
-          ctx.registerClearance(grid, ex, stepY + h, ez, 'spiral_stairs floor exit', 'block');
+      const exitDirs = detectExitDirsAtFloor(stepY);
+      const hasLowerSteps = dy > 0;
+      const hasUpperSteps = dy + 1 < totalLevels;
+
+      // Sectors that MUST stay open to preserve 3-block vertical headroom for approaching/departing treads
+      const blockedSectors = new Set<number>();
+      if (hasLowerSteps) {
+        blockedSectors.add((s - 1 + stepsPerTurn) % stepsPerTurn);
+        blockedSectors.add((s - 2 + stepsPerTurn) % stepsPerTurn);
+        blockedSectors.add((s - 3 + stepsPerTurn) % stepsPerTurn);
+      }
+      if (hasUpperSteps) {
+        blockedSectors.add((s + 1) % stepsPerTurn);
+        blockedSectors.add((s + 2) % stepsPerTurn);
+        blockedSectors.add((s + 3) % stepsPerTurn);
+      }
+
+      // Only expand landing ring when explicit room exits exist (never clutter standalone spiral shafts!)
+      if (exitDirs.length > 0) {
+        for (let secIdx = 0; secIdx < stepsPerTurn; secIdx++) {
+          if (blockedSectors.has(secIdx)) continue;
+          for (const lcell of sectors[secIdx]) {
+            const lx = cx + lcell.dx;
+            const lz = cz + lcell.dz;
+            ctx.placeSpec(
+              grid,
+              lx,
+              stepY,
+              lz,
+              bridgeBlock,
+              seed,
+              op.mask,
+              op.slabBlock ? { type: 'double' } : undefined,
+              op.slabBlock ? ['type'] : undefined,
+              'spiral_stairs(landing_ring)'
+            );
+            for (let h = 1; h <= 3; h++) {
+              ctx.placeState(grid, lx, stepY + h, lz, AIR_STATE, undefined, undefined, 'spiral_stairs(landing_ring)');
+              if (protect) {
+                deferredClearances.push([lx, stepY + h, lz, 'spiral_stairs landing headroom']);
+              }
+            }
+          }
+        }
+
+        // Bridge cleanly outward to every detected exit doorway (keeping lower/upper tread headroom intact)
+        for (const ed of exitDirs) {
+          const [edx, , edz] = dirOffset(ed);
+          for (let dist = radius; dist <= radius + 1; dist++) {
+            const bx = cx + edx * dist;
+            const bz = cz + edz * dist;
+            // Skip placing a slab at dist===radius if a lower tread is only 1-2 blocks below it
+            if (dist === radius && hasLowerSteps) {
+              const bBelow1 = grid.inBounds(bx, stepY - 1, bz) && grid.getName(bx, stepY - 1, bz).endsWith('_stairs');
+              const bBelow2 = grid.inBounds(bx, stepY - 2, bz) && grid.getName(bx, stepY - 2, bz).endsWith('_stairs');
+              if (bBelow1 || bBelow2) continue;
+            }
+            exitClearKeys.add(`${bx},${stepY + 1},${bz}`);
+            exitClearKeys.add(`${bx},${stepY + 2},${bz}`);
+            ctx.placeSpec(
+              grid,
+              bx,
+              stepY,
+              bz,
+              bridgeBlock,
+              seed,
+              op.mask,
+              op.slabBlock ? { type: 'double' } : undefined,
+              op.slabBlock ? ['type'] : undefined,
+              'spiral_stairs(exit)'
+            );
+            for (let h = 1; h <= 3; h++) {
+              ctx.placeState(grid, bx, stepY + h, bz, AIR_STATE, undefined, undefined, 'spiral_stairs(exit)');
+              if (protect) {
+                deferredClearances.push([bx, stepY + h, bz, 'spiral_stairs floor exit']);
+              }
+            }
+          }
+        }
+      } else {
+        const midAngle = ((s + 0.5) / stepsPerTurn) * Math.PI * 2;
+        const effAngle = (cw ? midAngle : -midAngle) + startAngleRad;
+        const ex = cx + Math.round(Math.sin(effAngle) * (radius + 1));
+        const ez = cz + Math.round(-Math.cos(effAngle) * (radius + 1));
+        exitClearKeys.add(`${ex},${stepY + 1},${ez}`);
+        ctx.placeSpec(
+          grid,
+          ex,
+          stepY,
+          ez,
+          bridgeBlock,
+          seed,
+          op.mask,
+          op.slabBlock ? { type: 'double' } : undefined,
+          op.slabBlock ? ['type'] : undefined,
+          'spiral_stairs(exit)'
+        );
+        for (let h = 1; h <= 3; h++) {
+          ctx.placeState(grid, ex, stepY + h, ez, AIR_STATE, undefined, undefined, 'spiral_stairs(exit)');
+          if (protect) {
+            deferredClearances.push([ex, stepY + h, ez, 'spiral_stairs floor exit']);
+          }
         }
       }
     }
 
     if (op.railingBlock && !isFloorLanding) {
-      for (const cell of cells) {
-        if (cell.dist >= radius - 0.35) {
-          const nx = Math.sign(cell.dx);
-          const nz = Math.sign(cell.dz);
-          const rx = cx + cell.dx + nx;
-          const rz = cz + cell.dz + nz;
-          ctx.placeSpec(grid, rx, stepY + 1, rz, op.railingBlock, seed, 'only_air', undefined, undefined, 'spiral_stairs(rail)');
+      // Never place a railing at the elevation of any floor landing (stepY+1 === floor+1) or across an exit!
+      const nearFloorExit = floorSet.has(stepY) || floorSet.has(stepY + 1) || floorSet.has(stepY - 1);
+      if (!nearFloorExit) {
+        for (const cell of cells) {
+          if (cell.dist >= radius - 0.35) {
+            const nx = Math.sign(cell.dx);
+            const nz = Math.sign(cell.dz);
+            const rx = cx + cell.dx + nx;
+            const rz = cz + cell.dz + nz;
+            if (exitClearKeys.has(`${rx},${stepY + 1},${rz}`)) continue;
+            ctx.placeSpec(grid, rx, stepY + 1, rz, op.railingBlock, seed, 'only_air', undefined, undefined, 'spiral_stairs(rail)');
+          }
         }
       }
+    }
+  }
+
+  for (const [qx, qy, qz, label] of deferredClearances) {
+    if (grid.inBounds(qx, qy, qz) && grid.isAir(qx, qy, qz)) {
+      ctx.registerClearance(grid, qx, qy, qz, label, 'block');
     }
   }
 }
@@ -956,6 +1122,35 @@ export function executeDoorOp(
     ['facing', 'hinge', 'open', 'half'],
     'door'
   );
+  // Auto-seal accidental empty air header at y+2 directly above a wall-mounted door (eliminates floating holes over doors!)
+  if (!op.openHeader && grid.inBounds(x, y + 2, z) && grid.isAir(x, y + 2, z)) {
+    const wallAlongX = op.facing === 'north' || op.facing === 'south';
+    const perpOffsets: Array<[number, number]> = wallAlongX
+      ? [[-1, 0], [1, 0], [-2, 0], [2, 0]]
+      : [[0, -1], [0, 1], [0, -2], [0, 2]];
+    let flankingWallState = null;
+    for (const [pdx, pdz] of perpOffsets) {
+      const fx = x + pdx;
+      const fz = z + pdz;
+      if (!grid.inBounds(fx, y + 2, fz)) continue;
+      const cand = grid.get(fx, y + 2, fz);
+      if (
+        cand.name !== 'minecraft:air' &&
+        !cand.name.endsWith('_door') &&
+        !cand.name.endsWith('_pane') &&
+        !cand.name.endsWith('_carpet') &&
+        !cand.name.includes('torch')
+      ) {
+        flankingWallState = cand;
+        break;
+      }
+    }
+    if (op.lintelBlock) {
+      ctx.placeSpec(grid, x, y + 2, z, op.lintelBlock, seed, 'only_air', undefined, undefined, 'door(lintel)');
+    } else if (flankingWallState) {
+      ctx.placeState(grid, x, y + 2, z, flankingWallState, 'only_air', undefined, 'door(lintel)');
+    }
+  }
   // Protect front/back 1x2 entry columns from accidental later block overwrites
   const [fx, , fz] = dirOffset(op.facing);
   const [bx, , bz] = dirOffset(oppositeDir(op.facing));

@@ -27,16 +27,13 @@ fi
 
 Choose your runtime path based on what your VM has installed:
 
-### Path A — Full CLI, QA Linter, PNG Visual Inspection & Exports *(Recommended if Node.js 20+ is available)*
+### Path A — Instant Full CLI, QA Linter, Room-Map, PNG Inspection & Exports *(ZERO `npm install` needed if Node.js 18+ is available!)*
+`mcbuild-skill/scripts/mcbuild.mjs`, `mcbuild-skill/public/mcmeta/blocks.json`, and `mcbuild-skill/tools/standalone-template.html` are **ALREADY pre-built inside the cloned repo** — run commands IMMEDIATELY with zero install:
 ```bash
-cd mcbuild-skill
-npm install
-npm run build:skill
-cd ..
+node mcbuild-skill/scripts/mcbuild.mjs room-map "<slug>.mcbuild.json"
+node mcbuild-skill/scripts/mcbuild.mjs check "<slug>.mcbuild.json"
 ```
-This builds:
-- `mcbuild-skill/scripts/mcbuild.mjs` (full compiler, Physics/Redstone/Spatial QA linter, 6-panel PNG renderer, opt-in `--split` floorplans, `mcbuild snap` 3D eye-level interior perspective camera, `blocks` lookup, `materials` BOM, `.litematic`/`.schem`/`.nbt` import & export)
-- `mcbuild-skill/dist/standalone-template.html` & `mcbuild-skill/tools/standalone-template.html` (offline shader-lit 3D WebGL viewer template)
+**MANDATORY whenever `node` exists in your VM/sandbox:** ALWAYS use `node mcbuild-skill/scripts/mcbuild.mjs room-map` (after the shell) and `node mcbuild-skill/scripts/mcbuild.mjs check` until **`0 errors`** (zero unreachable rooms, zero blocked stairs, zero door gaps, zero floating furniture!) before delivering `view_<slug>.html`!
 
 ### Path B — Instant Python-Only Mode *(Zero Node.js / zero `npm install` needed!)*
 `mcbuild-skill/tools/stitch_to_html.py` + `mcbuild-skill/tools/standalone-template.html` are already inside the cloned repo! Run:
@@ -179,16 +176,28 @@ Default `mcDataVersion`: `4189` (Minecraft **1.21.4**). Keep `"version": "1.1"`.
 - **`gable_roof`** / **`hip_roof`**: supports `pitch`, `overhang`, `backingBlock`, `openGables: ["south"]`, `watertight: true`.
 - **`arch`**: `{ "op": "arch", "from": [...], "to": [...], "style": "round" | "pointed_gothic" | "segmental", "block": "...", "trimStairs": "...", "carveInterior": true }`
 - **`stairs_run`**: `{ "op": "stairs_run", "from": [...], "direction": "north" | "south" | "east" | "west", "steps": 6, "width": 1, "stairsBlock": "...", "supportBlock": "...", "headroomClear": 3, "landingStart": 1, "landingEnd": 1, "railingBlock": "...", "protectClearance": true }`
-- **`spiral_stairs`**: `{ "op": "spiral_stairs", "center": [...], "height": 16, "radius": 2, "clockwise": true, "stepsPerTurn": 8, "floors": [1, 16], "railingBlock": "...", "pillarBlock": "...", "stairsBlock": "...", "slabBlock": "...", "protectClearance": true }`
-- **`door`**: `{ "op": "door", "pos": [...], "block": "spruce_door", "facing": "south", "hinge": "left", "open": false }`
+- **`spiral_stairs`**: `{ "op": "spiral_stairs", "center": [...], "height": 16, "radius": 2, "clockwise": true, "stepsPerTurn": 8, "floors": [1, 8, 15], "exitDirs": ["south"], "railingBlock": "...", "pillarBlock": "...", "stairsBlock": "...", "slabBlock": "...", "protectClearance": true }` *(Each `floor` in `floors` builds a full connected landing bridging cleanly toward `exitDirs` or adjacent room openings — never blocks doorways with railings!)*
+- **`door`**: `{ "op": "door", "pos": [...], "block": "spruce_door", "facing": "south", "hinge": "left", "open": false, "lintelBlock?": "..." }` *(Doors are 2 blocks tall: `y` & `y+1`. Never carve 3-tall holes over standard doors — `door` also auto-seals accidental 1-block air gaps at `y+2`!)*
 - **`bed`**: `{ "op": "bed", "footPos": [...], "facing": "north", "color": "red" }`
 - **`double_chest`**: `{ "op": "double_chest", "leftPos": [...], "facing": "south", "trapped": false, "items": [{ "slot": 0, "id": "minecraft:chest", "count": 1 }] }`
 - **`sign`**: `{ "op": "sign", "pos": [...], "block": "spruce_sign", "facing": "south", "lines": ["...", "...", "", ""] }`
 - **`container`**: `{ "op": "container", "pos": [...], "block": "barrel", "facing": "up", "items": [{ "slot": 0, "id": "minecraft:coal", "count": 16 }] }`
 - **`layers` (Visual 3D ASCII Drawing — inline OR shorthand `components` `{ front, key, layers }`):**
-  `{ "op": "layers", "at": [...], "key": { "B": "bricks", "F": "campfire" }, "layers": [["BBB","BFB"]], "rotate": 0|90|180|270, "mirror": "none"|"x"|"z" }` (`.`/space = skip, `_` = explicit air carve; supports `$palettes` & blockstates!).
-- **`place_in_zone` (Auto-Rotate, Wall/Corner/Sloped-Ceiling Snap & Window/Door Avoidance):**
-  `{ "op": "place_in_zone", "zone": "main_hall", "component": "<name>", "anchor": "north_wall"|"south_wall"|"east_wall"|"west_wall"|"nw_corner"|"ne_corner"|"sw_corner"|"se_corner"|"center"|"ceiling_center", "align": "start"|"center"|"end", "offsetAlong": 0, "inset": 0, "yOffset": 0, "avoidWindows": true, "avoidOpenings": true }` (`zone` optional inside `in_zone`).
+  **CRITICAL AXIS ORDER:** Outer array = **Y height slices bottom-to-top** (`layers[0]` = bottom floor layer, `layers[1]` = 1 block higher, `layers[2]` = top!). Inner array = **Z rows North-to-South** (`row[0]` = back/north, `row[1]` = front/south). String chars = **X West-to-East**. NEVER put stacked Y layers inside a single inner array!
+  ```json
+  "my_hearth": {
+    "front": "south",
+    "key": { "B": "bricks", "F": "campfire", "I": "iron_bars" },
+    "layers": [
+      ["BBB", "BFB"],
+      ["BBB", "BIB"],
+      ["BBB", "..."]
+    ]
+  }
+  ```
+  (`.`/space = skip, `_` = explicit air carve; supports `$palettes` & blockstates!).
+- **`place_in_zone` (Auto-Rotate, Wall/Corner/Sloped-Ceiling Snap, Window/Door & Occupancy Collision Guard):**
+  `{ "op": "place_in_zone", "zone": "main_hall", "component": "<name>", "anchor": "north_wall"|"south_wall"|"east_wall"|"west_wall"|"nw_corner"|"ne_corner"|"sw_corner"|"se_corner"|"center"|"ceiling_center", "align": "start"|"center"|"end", "offsetAlong": 0, "inset": 0, "yOffset": 0, "avoidWindows": true, "avoidOpenings": true }` *(Auto-detects floor slab vs standing air `floorY` and slides past existing furniture so pieces never stack into messy piles!)*
 - **`room_trim` (Style-Agnostic Surface Helper — skips doors, windows & stairs):**
   `{ "op": "room_trim", "zone": "main_hall", "floorBorderBlock": "...", "wainscotBlock": "...", "wainscotHeight": 1, "cornerPillarBlock": "...", "ceilingBeamBlock": "...", "beamAxis": "auto"|"x"|"z", "beamSpacing": 3, "corniceStairsBlock": "..." }`.
 
