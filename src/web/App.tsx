@@ -317,6 +317,7 @@ export function App() {
   const [hoveredHit, setHoveredHit] = useState<RaycastHit | null>(null);
   const [selectedHit, setSelectedHit] = useState<RaycastHit | null>(null);
   const [highlightPos, setHighlightPos] = useState<Vec3 | null>(null);
+  const [focusVoxelRequest, setFocusVoxelRequest] = useState<{ pos: Vec3; seq: number } | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const [draggingFile, setDraggingFile] = useState(false);
   const [ctrl, setCtrl] = useState<ViewportController | null>(null);
@@ -377,6 +378,9 @@ export function App() {
 
   const handleToggleCameraMode = useCallback(
     (mode: CameraMode) => {
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
       setCameraMode(mode);
       if (ctrl) {
         ctrl.releaseAllVirtualKeys();
@@ -1168,6 +1172,7 @@ export function App() {
             onChangeShaderSettings={updateShaderSettings}
             onCaptureScreenshot={handleCaptureScreenshot}
             highlightPos={highlightPos}
+            focusVoxelRequest={focusVoxelRequest}
             hoveredHit={hoveredHit}
             selectedHit={selectedHit}
             onHover={setHoveredHit}
@@ -1425,6 +1430,7 @@ export function App() {
                 }
               }
               setHighlightPos(pos);
+              setFocusVoxelRequest((prev) => ({ pos, seq: (prev?.seq ?? 0) + 1 }));
             }}
           />
         )}

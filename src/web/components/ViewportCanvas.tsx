@@ -32,6 +32,7 @@ interface ViewportCanvasProps {
   onChangeShaderSettings: (next: ShaderSettings) => void;
   onCaptureScreenshot: () => void;
   highlightPos: Vec3 | null;
+  focusVoxelRequest?: { pos: Vec3; seq: number } | null;
   hoveredHit: RaycastHit | null;
   selectedHit: RaycastHit | null;
   onHover: (hit: RaycastHit | null) => void;
@@ -56,6 +57,7 @@ export function ViewportCanvas({
   onChangeShaderSettings,
   onCaptureScreenshot,
   highlightPos,
+  focusVoxelRequest = null,
   hoveredHit,
   selectedHit,
   onHover,
@@ -67,17 +69,33 @@ export function ViewportCanvas({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const ctrlRef = useRef<ViewportController | null>(null);
   const lastBuildSeqRef = useRef<number>(-1);
+  const onHoverRef = useRef(onHover);
+  const onSelectRef = useRef(onSelect);
+  onHoverRef.current = onHover;
+  onSelectRef.current = onSelect;
+  const flySpeedTimerRef = useRef<number | null>(null);
   const [pointerLocked, setPointerLocked] = useState(false);
+  const [flySpeedHud, setFlySpeedHud] = useState<number | null>(null);
   const [meshProgress, setMeshProgress] = useState<MeshBuildProgress | null>(null);
 
   useEffect(() => {
     if (!canvasRef.current || !resources) return;
     const ctrl = new ViewportController(canvasRef.current, resources, {
-      onHover,
-      onSelect,
+      onHover: (hit) => onHoverRef.current(hit),
+      onSelect: (hit) => onSelectRef.current(hit),
       onPointerLockChange: setPointerLocked,
       onMeshProgress: (p) => {
         setMeshProgress(p.phase === 'done' ? null : p);
+      },
+      onFlySpeedChange: (spd) => {
+        setFlySpeedHud(spd);
+        if (flySpeedTimerRef.current !== null) {
+          window.clearTimeout(flySpeedTimerRef.current);
+        }
+        flySpeedTimerRef.current = window.setTimeout(() => {
+          setFlySpeedHud(null);
+          flySpeedTimerRef.current = null;
+        }, 1600);
       },
     });
     ctrl.setShowGrid(showGrid);
@@ -85,6 +103,10 @@ export function ViewportCanvas({
     ctrlRef.current = ctrl;
     onControllerReady(ctrl);
     return () => {
+      if (flySpeedTimerRef.current !== null) {
+        window.clearTimeout(flySpeedTimerRef.current);
+        flySpeedTimerRef.current = null;
+      }
       ctrl.dispose();
       ctrlRef.current = null;
       onControllerReady(null);
@@ -122,6 +144,12 @@ export function ViewportCanvas({
   useEffect(() => {
     ctrlRef.current?.setHighlightPos(highlightPos);
   }, [highlightPos]);
+
+  useEffect(() => {
+    if (focusVoxelRequest) {
+      ctrlRef.current?.focusPos(focusVoxelRequest.pos);
+    }
+  }, [focusVoxelRequest]);
 
   useEffect(() => {
     if (presetRequest) {
@@ -174,8 +202,8 @@ export function ViewportCanvas({
                   ? 'Mouse: Look · WASD: Walk · Space: Jump · Shift: Sprint · ESC: Unlock Cursor · F: Fullscreen'
                   : 'Click viewport for Mouse-Look · WASD: Walk · Space: Jump · R: Respawn · F: Fullscreen'
                 : pointerLocked
-                  ? 'Mouse: Look · WASD: Fly · Space/Shift: Up/Down · Scroll: Speed · ESC: Unlock Cursor'
-                  : 'Click viewport for Mouse-Look · WASD: Fly · Space/Shift: Up/Down · F: Fullscreen'}
+                  ? 'Mouse: Look · WASD: Fly · Space/Shift: Up/Down · Ctrl: Boost · Scroll: Speed · ESC: Unlock'
+                  : 'Click viewport for Mouse-Look · WASD: Fly · Space/Shift: Up/Down · Ctrl: Boost · F: Fullscreen'}
           </span>
         </div>
       )}
@@ -272,6 +300,13 @@ export function ViewportCanvas({
           )}
         </button>
       </div>
+      )}
+
+      {/* Brief Fly Speed HUD toast when scrolling speed in Fly mode */}
+      {cameraMode === 'fly' && flySpeedHud !== null && (
+        <div className="pointer-events-none absolute top-14 right-4 z-30 rounded-lg border border-sky-400/40 bg-slate-900/90 px-3 py-1.5 font-mono text-xs font-semibold text-sky-200 shadow-lg backdrop-blur-md">
+          Fly Speed: {flySpeedHud.toFixed(1)} blk/s
+        </div>
       )}
 
       {/* Gentle Walk / Fly free mouse-look prompt pill when unlocked (Desktop only) */}
