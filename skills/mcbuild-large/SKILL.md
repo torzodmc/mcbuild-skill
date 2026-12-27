@@ -47,15 +47,15 @@ node "<skill-dir>/scripts/mcbuild.mjs" init-assembly "<project-dir>" --size 320x
 3. Visually inspect `_wireframe.png` via `read_file` to confirm court geometry, symmetry, setbacks, bridges, socket lines, and proportions.
 
 ### Stage 2: Module Deep Build & Solo QA (`modules/*.mcbuild.json`)
-Design each unique module (`16–96` blocks) using the full `/mcbuild` v1.1 blueprint DSL (`box`, `cylinder`, `cone`, `arch`, `spiral_stairs` with `floors`, `gable_roof` / `hip_roof` / `compound_roof`, interior furniture, lanterns, etc.).
+Design each unique module (`16–96` blocks) using the full `/mcbuild` v1.2 blueprint DSL (`box`, `cylinder`, `cone`, `arch`, `spiral_stairs` with `floors`, `gable_roof` / `hip_roof` / `compound_roof`, plus **unlimited-creativity interior ops**: `layers` visual 3D ASCII drawing, `place_in_zone` auto-rotating wall/corner/ceiling anchoring, `room_trim` surface finishing, and `mcbuild room-map` shell scanning!).
 
 **CRITICAL rule against context rot:**
 - **Default (`1–4` distinct modules): Sequential Single-Agent Loop.**
-  Work on **one module at a time**. Write `modules/<name>.mcbuild.json`, run:
+  Work on **one module at a time**. For furnished hero modules (keeps, halls, taverns, inns), run `mcbuild room-map "<project-dir>/modules/<name>.mcbuild.json"` after the shell to inspect exact room walls/windows/walkways, furnish using `layers` + `place_in_zone` + `room_trim`, then run:
   ```powershell
   node "<skill-dir>/scripts/mcbuild.mjs" check "<project-dir>/modules/<name>.mcbuild.json" --no-launcher
   ```
-  Inspect its 6-panel PNG via `read_file`, fix every lint/visual issue to **0 errors, 0 warnings, 0 sky leaks** (and check `aesthetics.md` 3-plane depth, roof overhang, cohesive palette, and grounded plinth so modules aren't flat boxes), delete temp PNGs if desired, and move to the next module without re-reading finished modules.
+  Inspect BOTH `<name>_preview.png` and (when generated) `<name>_interiors.png` via `read_file`, fix every lint/visual issue to **0 errors, 0 warnings, 0 sky leaks** (and check `aesthetics.md` 3-plane depth, roof overhang, cohesive palette, and grounded plinth so modules aren't flat boxes), delete temp PNGs if desired, and move to the next module without re-reading finished modules.
 - **Parallel Subagents (`>= 5` distinct large buildings):**
   Spawn independent subagents (`invoke_subagent`) in parallel, giving each subagent ONLY:
   1. Its target file path (`modules/<name>.mcbuild.json`) and exact `meta.size`,

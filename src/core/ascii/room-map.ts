@@ -3,7 +3,6 @@ import type { SpatialLintResult } from '../linter/spatial-linter.ts';
 import {
   analyzeZoneShell,
   isDoorOrOpeningBlockName,
-  isStairBlockName,
   isWindowBlockName,
   type WallFeatureSpan,
 } from '../compiler/ops-interior.ts';
@@ -79,7 +78,7 @@ export function computeZoneRichnessStats(
         if (isPerimeter && y >= floorY + 1 && y < cy - 1) {
           wallDetailCount++;
         }
-        if (y === cy - 1 && cy - floorY >= 3) {
+        if (y >= cy - 2 && y >= floorY + 2 && cy - floorY >= 3) {
           ceilingDetailCount++;
         }
       }
@@ -267,10 +266,10 @@ export function analyzeRoomMap(
       const scanMaxY = Math.min(grid.size[1] - 1, Math.max(zone.to[1], floorY + 3));
       for (let y = floorY; y <= scanMaxY; y++) {
         if (!grid.inBounds(x, y, z)) continue;
-        const nm = grid.getName(x, y, z);
+        const st = grid.get(x, y, z);
+        const nm = st.name;
         if (isWindowBlockName(nm)) hasWindow = true;
         if (isDoorOrOpeningBlockName(nm)) hasDoor = true;
-        if (isStairBlockName(nm)) hasStair = true;
         if (y <= floorY + 2 && !isAirName(nm) && !isWindowBlockName(nm) && !isDoorOrOpeningBlockName(nm)) {
           if (isPerimeter) hasSolidWall = true;
           else if (y <= floorY + 1) hasInteriorObj = true;

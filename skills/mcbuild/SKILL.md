@@ -26,27 +26,31 @@ Follow this closed-loop engineering cycle for **every** build:
    - Use **`in_zone`** with `"clip": "interior"` (or `"bounds"`), `"protectShell": true`, and `"protectOpenings": true` when working inside an individual room/floor so interior edits NEVER clip neighboring rooms or punch through exterior walls, floor decks, stairwells, or doorways!
    - **Creative Freedom:** Interior furnishing/detail minimums are **never forced** by the linter — keep decoration levels aligned with the user's request while clean room partitioning guarantees connected, bug-free interiors.
 
-### 2. Write `<slug>.mcbuild.json` (`version: "1.1"`)
-Author the build cleanly in structured passes (`1_foundation_and_plinth`, `2_shell_floors_stairs_and_roof`, `3_doors_windows_and_lighting`, `4_interior_areas_by_in_zone`, `5_landscaping_or_redstone`) in the current working directory.
+### 2. Two-Phase Architecture & Interior Workflow (`version: "1.2"`)
+1. **Phase 1 — Build the Shell First:** Author `1_foundation_and_plinth`, `2_shell_floors_stairs_and_roof`, and `3_doors_windows_and_lighting` in `<slug>.mcbuild.json` with clean `zones` (`room`, `hallway`, `stairwell`).
+2. **Inspect Real Room Blueprints (`mcbuild room-map`):** Before detailing interiors, run:
+   ```powershell
+   node "<MCBUILD_CLI>" room-map <slug>.mcbuild.json
+   ```
+   This scans the REAL compiled shell and prints each room's exact inner size, ceiling height (flat or sloped), per-wall free solid spans vs. windows/doors, and a 2D ASCII floor map (`#` wall, `G` window, `D` door, `S` stair, `*` 2-wide walkway, `.` free floor). Never decorate blindfolded!
+3. **Phase 2 — Craft Custom Bespoke Interiors (`layers` + `place_in_zone` + `room_trim`):**
+   - Draw ANY custom 3D centerpiece/furniture/fixture in 5–6 visual lines using shorthand **`components`** (`{ front, key, layers }`) or direct **`layers`** ops (`.` skip, `_` air carve, supports `$palettes` & blockstates).
+   - Anchor your custom pieces with **`place_in_zone`** (`anchor: "north_wall" | "south_wall" | "east_wall" | "west_wall" | "nw_corner" | "ne_corner" | "sw_corner" | "se_corner" | "center" | "ceiling_center"`) — auto-rotates to face into the room, snaps flush to walls/floors/sloped ceilings, and auto-nudges away from windows & doorways!
+   - Finish room surfaces in one op with style-agnostic **`room_trim`** (`floorBorderBlock`, `wainscotBlock`, `cornerPillarBlock`, `ceilingBeamBlock`, `corniceStairsBlock` — automatically skips doors, windows & stairs).
 
-### 3. Compile, QA Lint & Render Preview PNG (`mcbuild check`)
+### 3. Compile, QA Lint & Render Preview PNGs (`mcbuild check`)
 Run:
 ```powershell
 node "<MCBUILD_CLI>" check <slug>.mcbuild.json
 ```
 This single command:
 1. Compiles the blueprint (and any linked `areaFiles`) and runs **Physics**, **Redstone**, and **Spatial QA** linters.
-2. Prints compact build & zone stats (`reachableTiles`, `skyLeaks`, `blockedWindows`, `darkClusters`, `unreachableRooms`) plus exact issue coordinates.
-3. Renders the default **6-panel `1280x860` contact sheet** (`<slug>_preview.png` beside your file):
-   - `ISO SE`, `ISO SW`, `ISO NW` exteriors
-   - `TOP PLAN` height-shaded roof plan
-   - `INTERIOR CUTAWAY Y<=...` floor-level cutaway showing interior walls, doors, stairs, lighting, and rooms
-   - `SECTION Z=...` vertical cross-section showing stair slopes, ceilings, roof framing, and multi-floor alignment
-   - Magenta diamonds highlight `error` locations; Amber diamonds highlight `warning` locations.
+2. Prints compact build & zone stats (`reachableTiles`, `skyLeaks`, `blockedWindows`, `darkClusters`, `unreachableRooms`), **Interior Room Telemetry** (`floor%`, `wallDetail`, `ceilDetail`, `coveredWin`), plus exact issue coordinates.
+3. Renders the **6-panel `1280x860` exterior/cutaway contact sheet** (`<slug>_preview.png`) AND — whenever an aesthetic/hybrid build defines interior zones — automatically renders the **eye-level 3D interior contact sheet** (`<slug>_interiors.png`, up to 6 room/corner/stair views; skip with `--no-interiors`).
 4. Generates a standalone offline clickable **`view_<slug>.html`** viewer (self-contained single HTML file, zero `.bat` files) when `errors === 0`.
 
-### 4. Visual Inspection (`read_file` on PNGs) & Opt-In Multi-Angle / Interior Cameras
-**ALWAYS call `read_file` on `<slug>_preview.png` before declaring success!** Never trust metrics blindly when you can inspect all 6 views directly:
+### 4. Visual Inspection (`read_file` on PNGs) & Opt-In Extra Cameras
+**ALWAYS call `read_file` on `<slug>_preview.png` AND (when generated) `<slug>_interiors.png` before declaring success!** Never trust metrics blindly when you can inspect both exterior and eye-level interior views directly:
 - Inspect rooflines & valleys (no floating slabs, no jagged overlaps, no open gable pinholes).
 - Inspect interior cutaway & cross-section (every floor reachable, stair bottom approaches & top landings clear, rooms connected, foundations hollow inside).
 - **Beauty Self-Critique (for aesthetic/hybrid builds):** Check silhouette dynamism, 60-30-10 palette restraint (zero soup texturing), 3-plane depth (recessed windows + protruding frame), roof overhang/contrast, grounded plinth, layered lighting, and focal entrance — refine the weakest 1–2 spots if the preview looks flat or box-like.
@@ -143,6 +147,27 @@ Explain briefly to the user:
 - `door`: `{ "op": "door", "pos": [...], "block": "spruce_door", "facing": "south", "hinge": "left" }` (places both halves; warns if doorway blocked!)
 - `bed`, `double_chest`, `sign`, `container`.
 
+### Unlimited-Creativity Interior Ops (`v1.2`)
+- **`layers` (Visual 3D ASCII Drawing — works standalone OR as shorthand `components` `{ front, key, layers }`):**
+  ```json
+  "components": {
+    "custom_hearth": {
+      "front": "south",
+      "key": { "B": "bricks", "F": "campfire", "I": "iron_bars", "S": "brick_stairs[facing=north]" },
+      "layers": [
+        ["BBB", "BFB"],
+        ["BBB", ".I."],
+        ["SSS", "..."]
+      ]
+    }
+  }
+  ```
+  `layers[dy][dz][dx]` bottom-to-top; `.` or space = skip, `_` = explicit air carve. Also usable inline: `{ "op": "layers", "at": [...], "key": {...}, "layers": [...], "rotate": 0|90|180|270, "mirror": "none"|"x"|"z" }`.
+- **`place_in_zone` (Auto-Rotate, Wall/Corner/Sloped-Ceiling Snap & Window/Door Avoidance):**
+  `{ "op": "place_in_zone", "zone": "living", "component": "custom_hearth", "anchor": "north_wall"|"south_wall"|"east_wall"|"west_wall"|"nw_corner"|"ne_corner"|"sw_corner"|"se_corner"|"center"|"ceiling_center", "align": "start"|"center"|"end", "offsetAlong": 0, "inset": 0, "yOffset": 0, "avoidWindows": true, "avoidOpenings": true }` (`zone` optional inside `in_zone`!).
+- **`room_trim` (Style-Agnostic Interior Surface Helper — skips doors, windows & stairs automatically):**
+  `{ "op": "room_trim", "zone": "living", "floorBorderBlock": "...", "wainscotBlock": "...", "wainscotHeight": 1, "cornerPillarBlock": "...", "ceilingBeamBlock": "...", "beamAxis": "auto"|"x"|"z", "beamSpacing": 3, "corniceStairsBlock": "..." }`.
+
 ### Redstone & Composition Ops
 - `redstone_component` (`kind`: `"repeater" | "comparator" | "observer" | "piston" | "sticky_piston" | "dispenser" | "dropper" | "hopper" | "crafter" | "copper_bulb"`), wire `"redstone_wire"` / `"redstone_torch"` via `set`/`line`/`box`, `hopper_chain`, `water_stream`.
 - `place` (`rotate`: `0|90|180|270`, `mirror`: `'x'|'z'`), `repeat`, `polar_repeat`, `mirror`, `replace`, `scatter`.
@@ -158,6 +183,7 @@ Explain briefly to the user:
 ---
 
 ## Other Useful CLI Tools
+- `node "<MCBUILD_CLI>" room-map <file.mcbuild.json> [--zone <id>] [--json]` — Scans real compiled walls, windows, doors, stairs, and walkways (`#`, `G`, `D`, `S`, `*`, `.`) for every interior room.
 - `node "<MCBUILD_CLI>" materials <file.mcbuild.json|.litematic> [--json]` — Full Survival material list with stacks & shulker counts.
 - `node "<MCBUILD_CLI>" import <file.litematic|.schem|.nbt> [-o out.mcbuild.json]` — Reverse-compile any existing Minecraft schematic into cuboid-compressed `.mcbuild.json`.
 - `node "<MCBUILD_CLI>" snap <file> [--all-rooms] [--all-stairs] [--all-floors] [--zone <id>] [--shot "pos=... dir=..."]` — Opt-in eye-level 3D interior perspectives & per-floor plans.

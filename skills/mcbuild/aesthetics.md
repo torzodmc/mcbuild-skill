@@ -262,16 +262,17 @@ Gradient texturing is ONLY the **background canvas**, NEVER a substitute for arc
 
 ### C. Lived-In 5-Layer Interiors (Never Just "1 Bed & 2 Chests in a Square Box")
 Whenever the user wants an interior (still respecting zero forced linter quotas for intentional empty shells):
-1. **Map a Clear 2-Wide Walkway First** connecting every doorway & staircase so rooms stay walkable and airy.
-2. **Ceiling Layer:** Run exposed stripped-log beams every 3–4 blocks across the ceiling, add upside-down stair cornice edges, and hang `chain` + `lantern[hanging=true]` chandeliers over focal areas.
-3. **Two-Tone Wall Layer & Shelving:** Use wainscoting (darker wood/stone bottom 1–2 rows capped with stairs/slabs, lighter wall above), interior corner pillars, recessed `bookshelf` + `chiseled_bookshelf` + backward `barrel` cabinets, and upside-down stair wall shelves topped with `flower_pot`s and lit `candle`s.
-4. **Floor Inlays & Zone Rugs:** Frame plank floors with a contrasting border (`stripped_*_log` or darker planks) and anchor each furniture grouping on a patterned `*_carpet` rug.
-5. **Curated Room Vignettes (2–3 Distinct Story Zones Per Room, Plus Corner Anchors & Greenery):**
-   - *Living / Hearth:* Recessed stone fireplace (`campfire` behind `iron_bars`), L-shaped stair sofa with banner/slab cushions, fence+slab/trapdoor coffee table over rug, tall corner plant (`fence` + `azalea_leaves`).
-   - *Kitchen / Tavern:* L-counter (`barrel` + `stripped_*_log` + trapdoor cabinets), `cauldron` sink with `lever`/`tripwire_hook` faucet, stove (`smoker`/`furnace` + iron pressure plate), hanging shelf with pots & lanterns.
-   - *Bedroom / Quarters:* Framed/canopy `bed` with side nightstands (`barrel`/`slab` + `lantern` or `candle[lit=true,candles=2]`), patterned carpet rug, recessed wardrobe (`bookshelf` + `chest` + trapdoor doors), writing desk (`stairs` chair + `sign` armrests + `lectern`/`flower_pot`).
-   - *Study / Library / Alchemist:* Floor-to-ceiling `bookshelf` + `chiseled_bookshelf` alcoves, `enchanting_table` or `brewing_stand` worktable, `lectern` reading corner, `decorated_pot` & potted greenery.
-   - *Large Halls (`> 10` blocks wide):* Divide into inviting bays using interior `arch` frames, pillars, or partial half-walls instead of leaving one sterile empty square!
+1. **Take Off the Blindfold First (`mcbuild room-map`):** Build the shell, floors, stairs, and windows first, then run `mcbuild room-map` to inspect every room's exact free wall spans, windows (`G`), doors (`D`), stairs (`S`), and 2-wide walkway (`*`).
+2. **Finish Room Architecture (`room_trim`):** Use `room_trim` with your theme's own blocks for floor borders, corner pillars, wainscoting, exposed ceiling beams (`beamAxis: "auto"`), and inward cornice stairs — it automatically skips doors, windows, and stairs.
+3. **Invent Custom Theme-Specific Pieces (`layers` + `place_in_zone`):** Draw 3–6 bespoke custom components per build using compact 3D ASCII `layers` (`{ front, key, layers }`) — hearths, sunken tea pits, sci-fi consoles, aquariums, canopy beds, pipe organs, alchemy labs, chandeliers — and snap them cleanly to walls, corners, centers, or sloped ceilings with `place_in_zone` (`avoidWindows: true`, `avoidOpenings: true`).
+4. **Pull Key Groupings Off the Perimeter:** Avoid pushing every single item flat against the outer walls — anchor a central carpet/hearth/table/island vignette while keeping the `*` walkway spine open!
+5. **Inspect `<slug>_interiors.png` at Eye Level:** Check every rendered room panel in `<slug>_interiors.png` for bare walls, flat ceilings, covered windows, or empty corners and refine before handoff.
+   - *Inspiration Vignettes (invent freely for ANY theme — medieval, modern, Japanese, gothic, sci-fi, underwater):*
+     - *Hearth / Lounge:* Recessed fireplace/stove, L-seating around a low table over a patterned rug, corner greenery.
+     - *Kitchen / Tavern:* L-counter with barrels/cabinets, cauldron sink + lever faucet, smoker/furnace stove, hanging pot shelf.
+     - *Quarters / Bedroom:* Framed bed with nightstands + warm lanterns/candles, rug, recessed wardrobe, writing desk.
+     - *Study / Arcane / Tech:* Floor-to-ceiling mixed bookshelf or glowing console wall, central lectern/worktable/holotable, hanging chandelier.
+     - *Large Halls (`> 10` blocks wide):* Divide into inviting bays using interior `arch` frames, pillars, or partial half-walls instead of leaving one sterile empty square!
 
 ### D. Finished Ceilings & Clean Roof Volumes on Tall Buildings
 - **Default for Tall / Multi-Story Buildings:** Cap the top habitable floor with a **clean finished flat or beamed ceiling**, keeping the steep pitched roof or decorative spire cavity above **cleanly sealed off** — never leave an awkward empty hollow attic void accessible to the player!

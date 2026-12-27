@@ -205,4 +205,108 @@ describe('tools/stitch_to_html.py Pre-Flight Compilation Gate (Zero Broken HTML 
     expect(compiled.stats.nonAirBlocks).toBeGreaterThan(20_000);
     expect(elapsedMs).toBeLessThan(2500);
   });
+
+  it('validates new interior ops (layers, shorthand layer components, place_in_zone, room_trim) accurately in pure-Python mode', () => {
+    const workDir = mkdtempSync(join(tmpdir(), 'mcbuild-stitch-int-'));
+    try {
+      const okPath = join(workDir, 'good_interior.mcbuild.json');
+      const badPath = join(workDir, 'bad_interior.mcbuild.json');
+      const outHtml = join(workDir, 'view_bad.html');
+
+      writeFileSync(
+        okPath,
+        JSON.stringify({
+          version: '1.2',
+          meta: { name: 'Good Interior', size: [12, 8, 12] },
+          palettes: { $wood: 'spruce_planks' },
+          zones: {
+            study: { kind: 'room', floorY: 1, from: [1, 1, 1], to: [10, 5, 10] },
+          },
+          components: {
+            custom_hearth: {
+              front: 'south',
+              key: { B: 'bricks', F: 'campfire', I: 'iron_bars' },
+              layers: [
+                ['BBB', 'BFB'],
+                ['BBB', '.I.'],
+              ],
+            },
+          },
+          passes: [
+            {
+              id: 'p1',
+              ops: [
+                { op: 'box', from: [1, 0, 1], to: [10, 0, 10], block: '$wood' },
+                { op: 'box', from: [1, 1, 1], to: [10, 5, 10], block: 'stone_bricks', mode: 'walls' },
+                {
+                  op: 'layers',
+                  at: [4, 1, 4],
+                  key: { L: 'lantern', C: 'oak_planks' },
+                  layers: [['C_C'], ['.L.']],
+                },
+                {
+                  op: 'room_trim',
+                  zone: 'study',
+                  floorBorderBlock: 'stripped_spruce_log',
+                  ceilingBeamBlock: 'stripped_spruce_log',
+                  beamAxis: 'auto',
+                  beamSpacing: 3,
+                },
+                {
+                  op: 'place_in_zone',
+                  zone: 'study',
+                  component: 'custom_hearth',
+                  anchor: 'north_wall',
+                  align: 'center',
+                },
+              ],
+            },
+          ],
+        }),
+        'utf8'
+      );
+
+      const goodRes = runStitch([okPath, '--check-only', '--python-only']);
+      expect(goodRes.ok, goodRes.stderr).toBe(true);
+      expect(goodRes.stdout).toContain('passed compilation check');
+
+      // Bad blueprint: fake block in layers.key, unknown symbol 'Z', invalid anchor 'roof_top'
+      writeFileSync(
+        badPath,
+        JSON.stringify({
+          version: '1.2',
+          meta: { name: 'Bad Interior', size: [12, 8, 12] },
+          zones: { study: { kind: 'room', floorY: 1, from: [1, 1, 1], to: [10, 5, 10] } },
+          components: {
+            bad_comp: {
+              key: { A: 'not_a_real_mc_block_99' },
+              layers: [['AZ']],
+            },
+          },
+          passes: [
+            {
+              id: 'p1',
+              ops: [
+                {
+                  op: 'place_in_zone',
+                  zone: 'study',
+                  component: 'bad_comp',
+                  anchor: 'roof_top',
+                },
+              ],
+            },
+          ],
+        }),
+        'utf8'
+      );
+
+      const badRes = runStitch([badPath, '-o', outHtml, '--python-only']);
+      expect(badRes.ok).toBe(false);
+      expect(existsSync(outHtml)).toBe(false);
+      expect(badRes.stderr).toContain('not_a_real_mc_block_99');
+      expect(badRes.stderr).toContain('roof_top');
+    } finally {
+      rmSync(workDir, { recursive: true, force: true });
+    }
+  });
 });

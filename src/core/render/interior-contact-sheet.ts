@@ -30,34 +30,37 @@ export function renderInteriorContactSheetPng(
 
   // 1. Primary corner shot for each interior zone
   const primaryRoomShots = planRoomCameraShots(grid, zones, { corners: 1 });
-  const selectedShots: Array<CameraShotSpec & { zoneName?: string }> = primaryRoomShots.slice(0, 6);
+  const selectedShots: Array<CameraShotSpec & { zoneName?: string }> = [];
+  const seenPosKeys = new Set<string>();
+  const posKey = (p: [number, number, number]) =>
+    `${Math.round(p[0] * 2)},${Math.round(p[1] * 2)},${Math.round(p[2] * 2)}`;
+
+  const pushUnique = (shot: CameraShotSpec & { zoneName?: string }) => {
+    if (selectedShots.length >= 6) return;
+    const k = posKey(shot.pos);
+    if (seenPosKeys.has(k)) return;
+    seenPosKeys.add(k);
+    selectedShots.push(shot);
+  };
+
+  for (const s of primaryRoomShots) pushUnique(s);
 
   // 2. If room count < 6, add opposite-corner shots for larger rooms and staircase bottom/top views
   if (selectedShots.length < 6) {
     const dualCornerShots = planRoomCameraShots(grid, zones, { corners: 2 });
-    const seenIds = new Set(selectedShots.map((s) => s.id));
-    for (const s of dualCornerShots) {
-      if (selectedShots.length >= 6) break;
-      if (!seenIds.has(s.id)) {
-        seenIds.add(s.id);
-        selectedShots.push(s);
-      }
-    }
+    for (const s of dualCornerShots) pushUnique(s);
   }
   if (selectedShots.length < 6 && spatial.stairFlights.length > 0) {
     const stairShots = planStairCameraShots(grid, spatial);
-    for (const s of stairShots) {
-      if (selectedShots.length >= 6) break;
-      selectedShots.push(s);
-    }
+    for (const s of stairShots) pushUnique(s);
   }
 
   if (selectedShots.length === 0) return null;
 
-  const sheetW = 1280;
-  const sheetH = 860;
-  const headerH = 34;
-  const pad = 10;
+  const sheetW = 960;
+  const sheetH = 640;
+  const headerH = 30;
+  const pad = 8;
 
   const cols = selectedShots.length === 1 ? 1 : selectedShots.length <= 4 ? 2 : 3;
   const rows = selectedShots.length <= 2 ? 1 : 2;

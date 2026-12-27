@@ -98,6 +98,22 @@ VALID_OPS = {
     "replace",
     "scatter",
     "clearance",
+    "layers",
+    "place_in_zone",
+    "room_trim",
+}
+
+ZONE_ANCHORS = {
+    "north_wall",
+    "south_wall",
+    "east_wall",
+    "west_wall",
+    "nw_corner",
+    "ne_corner",
+    "sw_corner",
+    "se_corner",
+    "center",
+    "ceiling_center",
 }
 
 OPENING_KIND_SYNONYMS = {
@@ -1323,6 +1339,99 @@ class PurePythonBlueprintValidator:
             self.validate_vec3_expr(op.get("to"), scope, file_label, f"{path}.to")
             if "enforce" in op:
                 self.validate_enum(op["enforce"], {"block", "warn"}, file_label, f"{path}.enforce", "enforce")
+        elif kind == "layers":
+            self.validate_vec3_expr(op.get("at"), scope, file_label, f"{path}.at")
+            if "rotate" in op and (not is_real_int(op["rotate"]) or op["rotate"] not in ROTATIONS):
+                self.err(file_label, f"{path}.rotate", "Expected rotation 0 | 90 | 180 | 270")
+            if "mirror" in op:
+                self.validate_enum(op["mirror"], MIRROR_AXES, file_label, f"{path}.mirror", "mirror")
+            self._validate_layers_and_key(op.get("key"), op.get("layers"), palettes, file_label, path)
+        elif kind == "place_in_zone":
+            cname = op.get("component")
+            if not isinstance(cname, str) or not cname.strip():
+                self.err(file_label, f"{path}.component", "Expected non-empty component name")
+            elif cname not in components:
+                avail = ", ".join(components.keys())
+                self.err(file_label, f"{path}.component", f'Unknown component "{cname}". Defined components: [{avail}]')
+            if "zone" in op:
+                zname = op["zone"]
+                if not isinstance(zname, str) or zname not in zones:
+                    avail = ", ".join(zones.keys())
+                    self.err(file_label, f"{path}.zone", f'Unknown zone "{zname}". Defined zones: [{avail}]')
+            self.validate_enum(op.get("anchor"), ZONE_ANCHORS, file_label, f"{path}.anchor", "anchor")
+            if "align" in op:
+                self.validate_enum(op["align"], {"start", "center", "end"}, file_label, f"{path}.align", "align")
+            if "offsetAlong" in op:
+                self.validate_int_expr(op["offsetAlong"], scope, file_label, f"{path}.offsetAlong")
+            if "inset" in op:
+                self.validate_int_expr(op["inset"], scope, file_label, f"{path}.inset")
+            if "yOffset" in op:
+                self.validate_int_expr(op["yOffset"], scope, file_label, f"{path}.yOffset")
+            if "front" in op:
+                self.validate_enum(op["front"], HORIZONTAL_DIRS, file_label, f"{path}.front", "front")
+            if "mirror" in op:
+                self.validate_enum(op["mirror"], MIRROR_AXES, file_label, f"{path}.mirror", "mirror")
+        elif kind == "room_trim":
+            if "zone" in op:
+                zname = op["zone"]
+                if not isinstance(zname, str) or zname not in zones:
+                    avail = ", ".join(zones.keys())
+                    self.err(file_label, f"{path}.zone", f'Unknown zone "{zname}". Defined zones: [{avail}]')
+            for blk_field in (
+                "floorBorderBlock",
+                "baseboardBlock",
+                "wainscotBlock",
+                "cornerPillarBlock",
+                "ceilingBeamBlock",
+                "corniceStairsBlock",
+            ):
+                if blk_field in op:
+                    self.validate_block_spec(op[blk_field], palettes, file_label, f"{path}.{blk_field}")
+            if "wainscotHeight" in op and (not is_real_int(op["wainscotHeight"]) or not (1 <= op["wainscotHeight"] <= 3)):
+                self.err(file_label, f"{path}.wainscotHeight", "Expected integer 1..3")
+            if "beamAxis" in op:
+                self.validate_enum(op["beamAxis"], {"x", "z", "auto"}, file_label, f"{path}.beamAxis", "beamAxis")
+            if "beamSpacing" in op and (not is_real_int(op["beamSpacing"]) or not (2 <= op["beamSpacing"] <= 8)):
+                self.err(file_label, f"{path}.beamSpacing", "Expected integer 2..8")
+
+    def _validate_layers_and_key(
+        self,
+        key_obj: Any,
+        layers_obj: Any,
+        palettes: dict[str, Any],
+        file_label: str,
+        path: str,
+    ) -> None:
+        valid_keys: set[str] = set()
+        if not isinstance(key_obj, dict):
+            self.err(file_label, f"{path}.key", "Expected object mapping 1-char symbol -> block spec")
+        else:
+            for k, v in key_obj.items():
+                if not isinstance(k, str) or len(k) != 1:
+                    self.err(file_label, f"{path}.key.{k}", "Layer key symbol must be a single character")
+                else:
+                    valid_keys.add(k)
+                self.validate_block_spec(v, palettes, file_label, f"{path}.key.{k}")
+        if not isinstance(layers_obj, list) or len(layers_obj) == 0:
+            self.err(file_label, f"{path}.layers", "Expected non-empty array of 2D string slices (layers[dy][dz][dx])")
+        else:
+            for dy, slc in enumerate(layers_obj):
+                if not isinstance(slc, list):
+                    self.err(file_label, f"{path}.layers.{dy}", "Expected array of row strings")
+                    continue
+                for dz, row in enumerate(slc):
+                    if not isinstance(row, str):
+                        self.err(file_label, f"{path}.layers.{dy}.{dz}", "Expected row string")
+                        continue
+                    for dx, ch in enumerate(row):
+                        if ch in (".", " ", "_"):
+                            continue
+                        if ch not in valid_keys:
+                            self.err(
+                                file_label,
+                                f"{path}.layers.{dy}.{dz}",
+                                f'Unknown symbol "{ch}" in layers at (layer {dy}, row {dz}, col {dx})',
+                            )
 
     def validate_area_blueprint(
         self,
@@ -1509,17 +1618,32 @@ class PurePythonBlueprintValidator:
             for cname, cdef in raw_comps.items():
                 cp = f"components.{cname}"
                 if not isinstance(cdef, dict):
-                    self.err(file_label, cp, "Expected component object { size, ops }")
+                    self.err(file_label, cp, "Expected component object { size, ops } or { key, layers }")
                     continue
-                csz = cdef.get("size")
-                if not isinstance(csz, list) or len(csz) != 3 or not all(is_real_int(x) for x in csz):
+                if "front" in cdef:
+                    self.validate_enum(cdef["front"], HORIZONTAL_DIRS, file_label, f"{cp}.front", "front")
+                has_layers = "layers" in cdef or "key" in cdef
+                has_ops = "ops" in cdef or "size" in cdef
+                if not has_layers and not has_ops:
+                    self.err(file_label, cp, "Component must specify either { size, ops } or { key, layers }")
+                    continue
+                if "size" in cdef:
+                    csz = cdef.get("size")
+                    if not isinstance(csz, list) or len(csz) != 3 or not all(is_real_int(x) for x in csz):
+                        self.err(file_label, f"{cp}.size", "Expected integer 3-tuple [w, h, d]")
+                elif not has_layers:
                     self.err(file_label, f"{cp}.size", "Expected integer 3-tuple [w, h, d]")
-                cops = cdef.get("ops")
-                if not isinstance(cops, list):
+                if has_layers:
+                    self._validate_layers_and_key(cdef.get("key"), cdef.get("layers"), palettes, file_label, cp)
+                if "ops" in cdef:
+                    cops = cdef.get("ops")
+                    if not isinstance(cops, list):
+                        self.err(file_label, f"{cp}.ops", "Expected array of build ops")
+                    else:
+                        for oi, cop in enumerate(cops):
+                            self.validate_op(cop, scope, palettes, raw_comps, resolved_zones, file_label, f"{cp}.ops.{oi}")
+                elif not has_layers:
                     self.err(file_label, f"{cp}.ops", "Expected array of build ops")
-                else:
-                    for oi, cop in enumerate(cops):
-                        self.validate_op(cop, scope, palettes, raw_comps, resolved_zones, file_label, f"{cp}.ops.{oi}")
 
         # Passes
         passes = obj.get("passes")

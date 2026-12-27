@@ -462,4 +462,49 @@ describe('Task 3: Style-agnostic room_trim architectural surface helper', () => 
     expect(eastCornice.name).toBe('minecraft:spruce_stairs');
     expect(eastCornice.properties.half).toBe('top');
   });
+
+  it('does not treat ceiling cornice stairs from room_trim as floor staircases when anchoring wall components afterwards', () => {
+    const bp = parseBuildBlueprint({
+      version: '1.2',
+      meta: { name: 'Cornice + Wall Anchor', size: [12, 9, 12] },
+      zones: {
+        hall: { kind: 'room', floorY: 1, from: [1, 1, 1], to: [10, 6, 10] },
+      },
+      components: {
+        hearth: {
+          front: 'south',
+          key: { B: 'bricks', F: 'campfire' },
+          layers: [['BBB', 'BFB']],
+        },
+      },
+      passes: [
+        {
+          id: 'p1',
+          ops: [
+            { op: 'box', from: [1, 0, 1], to: [10, 0, 10], block: 'oak_planks' },
+            { op: 'box', from: [1, 1, 1], to: [10, 6, 10], block: 'calcite', mode: 'walls' },
+            { op: 'box', from: [1, 7, 1], to: [10, 7, 10], block: 'spruce_planks' },
+            {
+              op: 'room_trim',
+              zone: 'hall',
+              ceilingBeamBlock: 'stripped_spruce_log',
+              corniceStairsBlock: 'spruce_stairs',
+            },
+            {
+              op: 'place_in_zone',
+              zone: 'hall',
+              component: 'hearth',
+              anchor: 'north_wall',
+              align: 'center',
+            },
+          ],
+        },
+      ],
+    });
+
+    const compiled = compileBlueprint(bp, registry);
+    expect(compiled.issues.some((i) => i.code === 'INTERIOR_ANCHOR_BLOCKED')).toBe(false);
+    // Hearth placed cleanly at north inner wall z=2
+    expect(compiled.grid.getName(5, 1, 2)).toBe('minecraft:bricks');
+  });
 });

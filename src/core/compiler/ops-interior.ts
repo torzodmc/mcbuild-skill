@@ -53,6 +53,10 @@ export function isStairBlockName(name: string): boolean {
   return name.endsWith('_stairs');
 }
 
+function isWalkableFloorStair(state: { name: string; properties: Record<string, string> }): boolean {
+  return state.name.endsWith('_stairs') && state.properties.half !== 'top';
+}
+
 export function computeLayersSize(layers: ReadonlyArray<ReadonlyArray<string>>): Vec3 {
   const sy = Math.max(1, layers.length);
   let sz = 1;
@@ -257,14 +261,32 @@ export function analyzeZoneShell(grid: VoxelVolume, zone: ResolvedZone): ZoneShe
   const openingApronKeys = new Set<string>();
   const stairKeys = new Set<string>();
 
-  // Scan stair treads inside zone
-  for (let y = floorY; y <= scanTopY; y++) {
+  // Scan actual walkable stair treads near floor level (NEVER upside-down half=top ceiling cornices!)
+  const stairScanTopY = Math.min(scanTopY, floorY + 2);
+  for (let y = floorY; y <= stairScanTopY; y++) {
     for (let z = z0; z <= z1; z++) {
       for (let x = x0; x <= x1; x++) {
         if (!grid.inBounds(x, y, z)) continue;
-        const name = grid.getName(x, y, z);
-        if (isStairBlockName(name)) {
-          stairKeys.add(xzKey(x, z));
+        const st = grid.get(x, y, z);
+        if (isWalkableFloorStair(st)) {
+          // Only treat as staircase if either at floorY+1..floorY+2 OR adjacent to another ascending stair
+          if (y > floorY) {
+            stairKeys.add(xzKey(x, z));
+          } else {
+            let hasUpperNeighbor = false;
+            for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+              if (
+                grid.inBounds(x + dx, y + 1, z + dz) &&
+                isWalkableFloorStair(grid.get(x + dx, y + 1, z + dz))
+              ) {
+                hasUpperNeighbor = true;
+                break;
+              }
+            }
+            if (hasUpperNeighbor) {
+              stairKeys.add(xzKey(x, z));
+            }
+          }
         }
       }
     }
@@ -400,14 +422,31 @@ export function analyzeZoneShell(grid: VoxelVolume, zone: ResolvedZone): ZoneShe
   };
 
   const ceilingYAt = (x: number, z: number): number => {
+    const deckY = y1 + 1;
+    // Standard flat ceiling deck directly above zone.to[1]
+    if (grid.inBounds(x, deckY, z) && isCeilingBlocker(grid.getName(x, deckY, z))) {
+      return deckY;
+    }
+    // Sloped / vaulted roof inside or above zone: find roof underside from top down so floor furniture & beams never fake a low ceiling!
     const maxScan = Math.min(grid.size[1] - 1, Math.max(y1 + 2, floorY + 12));
-    for (let y = floorY + 2; y <= maxScan; y++) {
-      if (!grid.inBounds(x, y, z)) return y;
+    let roofTop = -1;
+    for (let y = maxScan; y >= floorY + 2; y--) {
+      if (!grid.inBounds(x, y, z)) continue;
       if (isCeilingBlocker(grid.getName(x, y, z))) {
-        return y;
+        roofTop = y;
+        break;
       }
     }
-    return y1 + 1;
+    if (roofTop < 0) return deckY;
+    // Walk downward through the roof shell thickness until reaching the interior airspace beneath the roof
+    let roofUnderside = roofTop;
+    for (let y = roofTop - 1; y >= floorY + 2; y--) {
+      if (!grid.inBounds(x, y, z) || !isCeilingBlocker(grid.getName(x, y, z))) {
+        break;
+      }
+      roofUnderside = y;
+    }
+    return roofUnderside;
   };
 
   let minCeilY = Infinity;

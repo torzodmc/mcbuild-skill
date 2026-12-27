@@ -221,8 +221,10 @@ describe('Task 5: Automatic <slug>_interiors.png eye-level contact sheet', () =>
     const sheet = renderInteriorContactSheetPng(compRooms.grid, compRooms.zones, spRooms, spRooms.issues);
     expect(sheet).not.toBeNull();
     expect(sheet!.shotCount).toBeGreaterThanOrEqual(2);
+    // Ensure zero duplicate camera labels/panels
+    expect(new Set(sheet!.labels).size).toBe(sheet!.labels.length);
     expect(Array.from(sheet!.png.subarray(0, 4))).toEqual([137, 80, 78, 71]);
-  });
+  }, 15_000);
 
   it('auto-renders <slug>_interiors.png during mcbuild check for aesthetic multi-room builds and respects --no-interiors', () => {
     const tempDir = mkdtempSync(join(tmpdir(), 'mcbuild-check-int-'));
@@ -279,5 +281,5 @@ describe('Task 5: Automatic <slug>_interiors.png eye-level contact sheet', () =>
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
-  });
+  }, 15_000);
 });

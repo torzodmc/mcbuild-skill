@@ -64,22 +64,24 @@ If your environment has no git/internet/shell, output **one** valid `.mcbuild.js
    - Use **`in_zone`** (`"clip": "interior"`, `"protectShell": true`, `"protectOpenings": true`) when furnishing inside a room so edits never bleed into neighbors or punch through walls/doors/floors.
    - **Creative Freedom:** Interior furnishing/detail minimums are **never forced** by the linter — match decoration density to the user's request.
 
-2. **Write `<slug>.mcbuild.json` (`version: "1.1"`):**
-   Organize into clean passes: `1_foundation_and_plinth`, `2_shell_floors_stairs_and_roof`, `3_doors_windows_and_lighting`, `4_interior_areas_by_in_zone`, `5_landscaping_or_redstone`.
+2. **Two-Phase Shell + Custom Interior Authoring (`version: "1.2"`):**
+   - Build shell, floors, stairs, doors & windows first (`1_foundation_and_plinth`, `2_shell_floors_stairs_and_roof`, `3_doors_windows_and_lighting`) with clean `zones`.
+   - In **Path A**, run `node mcbuild-skill/scripts/mcbuild.mjs room-map <slug>.mcbuild.json` to see each room's exact 2D ASCII floor map (`#`, `G`, `D`, `S`, `*`, `.`) and free wall spans before decorating!
+   - Craft bespoke theme-matched interiors using **`layers`** (visual 3D ASCII layer components `{ front, key, layers }`), **`place_in_zone`** (auto-rotate + wall/corner/ceiling snap with window & door avoidance), and **`room_trim`** (floor borders, wainscoting, pillars, ceiling beams & cornice skipping openings/windows/stairs).
 
-3. **Compile, Lint, Render PNG & Generate Offline Viewer:**
+3. **Compile, Lint, Render PNGs & Generate Offline Viewer:**
    - **Path A:**
      ```bash
      node mcbuild-skill/scripts/mcbuild.mjs check <slug>.mcbuild.json
      ```
-     Outputs build/zone stats (`reachableTiles`, `skyLeaks`, `blockedWindows`, `darkClusters`, `unreachableRooms`), exact issue coordinates, the default **6-panel `1280×860` contact sheet** `<slug>_preview.png` (`ISO SE`, `ISO SW`, `ISO NW`, `TOP PLAN`, `INTERIOR CUTAWAY`, `SECTION`), AND generates the standalone offline **`view_<slug>.html`** when `errors === 0` (zero `.bat` files!).
+     Outputs build/zone stats, **Interior Room Telemetry** (`floor%`, `wallDetail`, `ceilDetail`, `coveredWin`), exact issue coordinates, `<slug>_preview.png` (6-panel exterior/cutaway sheet), automatic **`<slug>_interiors.png`** (up to 6 eye-level 3D interior room/stair views for aesthetic/hybrid builds with zones; skip with `--no-interiors`), AND generates standalone offline **`view_<slug>.html`** when `errors === 0` (zero `.bat` files!).
    - **Path B:**
      ```bash
      python3 mcbuild-skill/tools/stitch_to_html.py <slug>.mcbuild.json
      ```
 
 4. **Visual Inspection & Beauty Self-Critique (Path A — if you can view images):**
-   - **Open `<slug>_preview.png`** with your image viewer tool before declaring success!
+   - **Open BOTH `<slug>_preview.png` AND `<slug>_interiors.png`** with your image viewer tool before declaring success!
    - Inspect rooflines/valleys, hollow plinths, stair bottom/top endpoints, room connectivity, lighting, AND grade all **8 items of the Visual Beauty Self-Critique Rubric (Section 4.6 below)**.
    - **Opt-In Interior Multi-PNG & 3D Eye-Level Perspective Cameras** *(only run when inspecting inside specific rooms/stairs — keep default `check` single-PNG otherwise!)*:
      - Per-story floorplans & separate exterior PNGs:
@@ -183,6 +185,12 @@ Default `mcDataVersion`: `4189` (Minecraft **1.21.4**). Keep `"version": "1.1"`.
 - **`double_chest`**: `{ "op": "double_chest", "leftPos": [...], "facing": "south", "trapped": false, "items": [{ "slot": 0, "id": "minecraft:chest", "count": 1 }] }`
 - **`sign`**: `{ "op": "sign", "pos": [...], "block": "spruce_sign", "facing": "south", "lines": ["...", "...", "", ""] }`
 - **`container`**: `{ "op": "container", "pos": [...], "block": "barrel", "facing": "up", "items": [{ "slot": 0, "id": "minecraft:coal", "count": 16 }] }`
+- **`layers` (Visual 3D ASCII Drawing — inline OR shorthand `components` `{ front, key, layers }`):**
+  `{ "op": "layers", "at": [...], "key": { "B": "bricks", "F": "campfire" }, "layers": [["BBB","BFB"]], "rotate": 0|90|180|270, "mirror": "none"|"x"|"z" }` (`.`/space = skip, `_` = explicit air carve; supports `$palettes` & blockstates!).
+- **`place_in_zone` (Auto-Rotate, Wall/Corner/Sloped-Ceiling Snap & Window/Door Avoidance):**
+  `{ "op": "place_in_zone", "zone": "main_hall", "component": "<name>", "anchor": "north_wall"|"south_wall"|"east_wall"|"west_wall"|"nw_corner"|"ne_corner"|"sw_corner"|"se_corner"|"center"|"ceiling_center", "align": "start"|"center"|"end", "offsetAlong": 0, "inset": 0, "yOffset": 0, "avoidWindows": true, "avoidOpenings": true }` (`zone` optional inside `in_zone`).
+- **`room_trim` (Style-Agnostic Surface Helper — skips doors, windows & stairs):**
+  `{ "op": "room_trim", "zone": "main_hall", "floorBorderBlock": "...", "wainscotBlock": "...", "wainscotHeight": 1, "cornerPillarBlock": "...", "ceilingBeamBlock": "...", "beamAxis": "auto"|"x"|"z", "beamSpacing": 3, "corniceStairsBlock": "..." }`.
 
 #### Redstone, Technical & Composition
 - **`redstone_component`**: `{ "op": "redstone_component", "kind": "repeater" | "comparator" | "observer" | "piston" | "sticky_piston" | "dispenser" | "dropper" | "hopper" | "crafter" | "copper_bulb", "pos": [...], "signalDir": "north", "delay": 1, "locked": false, "readsFrom": "south", "mode": "compare" | "subtract", "watches": "north", "pushesTo": "up", "firesTo": "south", "outputsTo": "down", "lit": false }`

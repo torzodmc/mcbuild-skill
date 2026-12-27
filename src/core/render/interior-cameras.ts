@@ -170,6 +170,9 @@ export function planRoomCameraShots(
       { pos: [ix1, eyeY, iz0], tag: 'ne', score: 0 },
       { pos: [ix1, eyeY, iz1], tag: 'se', score: 0 },
       { pos: [ix0, eyeY, iz0], tag: 'nw', score: 0 },
+      // Secondary slightly inset corners in case corner pillars occupy the exact corner cell
+      { pos: [Math.min(cx, ix0 + 1), eyeY, Math.max(cz, iz1 - 1)], tag: 'sw_in', score: 0 },
+      { pos: [Math.max(cx, ix1 - 1), eyeY, Math.min(cz, iz0 + 1)], tag: 'ne_in', score: 0 },
     ];
 
     for (const c of candidates) {

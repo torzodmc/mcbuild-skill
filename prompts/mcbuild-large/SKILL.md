@@ -73,8 +73,9 @@ Do **NOT** cram a massive castle, palace, citadel, or city (`100–500+` blocks,
    Open `_wireframe.png` to confirm courtyard geometry, symmetry, setbacks, bridges, socket lines, and proportions.
 
 ### Stage 2: Module Deep Build & Solo QA (`modules/*.mcbuild.json`)
-Craft each unique module (`16–96` blocks, max `[256, 256, 256]`) as a **self-contained** `v1.1` blueprint (include matching local `vars` and `palettes` inside the module!).
-- **1–4 distinct modules:** build sequentially one at a time. Run `node mcbuild-skill/scripts/mcbuild.mjs check "<project-dir>/modules/<name>.mcbuild.json" --no-launcher` (Path A), open its 6-panel PNG, apply the **8-Point Beauty Self-Critique Rubric (Section 4.6)**, fix to `0 errors, 0 warnings, 0 sky leaks`, then move to the next module.
+Craft each unique module (`16–96` blocks, max `[256, 256, 256]`) as a **self-contained** `v1.2` blueprint (include matching local `vars` and `palettes` inside the module!).
+- **Unlimited-Creativity Interior Tools (`v1.2`):** For furnished halls/keeps/houses, run `node mcbuild-skill/scripts/mcbuild.mjs room-map "<project-dir>/modules/<name>.mcbuild.json"` after building the shell to see real floor grids (`#`, `G`, `D`, `S`, `*`, `.`) and free wall spans, then author bespoke interiors using visual 3D ASCII **`layers`** components (`{ front, key, layers }`), **`place_in_zone`** (auto-rotate + wall/corner/ceiling snap with window & door avoidance), and **`room_trim`** (floor borders, wainscoting, pillars, ceiling beams & cornice).
+- **1–4 distinct modules:** build sequentially one at a time. Run `node mcbuild-skill/scripts/mcbuild.mjs check "<project-dir>/modules/<name>.mcbuild.json" --no-launcher` (Path A), open BOTH `<name>_preview.png` and `<name>_interiors.png`, apply the **Beauty Self-Critique Rubric (Section 4.6)**, fix to `0 errors, 0 warnings, 0 sky leaks`, then move to the next module.
 - **5+ distinct buildings (if your VM supports subagents):** delegate independent modules in parallel, giving each subagent only its target path, `meta.size`, shared `palettes`/`vars`, exact socket contract, and the `check --no-launcher` + beauty rubric requirement.
 - Leave **`>= 1` block margin inside `meta.size`** for eaves/stoops, carve every connected `socket` passage all the way to `pos`, and light every enclosed hall/tower room (`darkClusters === 0`).
 

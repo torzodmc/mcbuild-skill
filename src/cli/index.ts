@@ -1190,7 +1190,7 @@ async function main(): Promise<void> {
             );
           }
         }
-        if (!noInteriors && (forceInteriors || (bp.meta.mode !== 'technical' && interiorZoneStats.length > 0))) {
+        if (!noInteriors && (forceInteriors || (!args.includes('--split') && bp.meta.mode !== 'technical' && interiorZoneStats.length > 0))) {
           const intSheet = renderInteriorContactSheetPng(
             compiled.grid,
             compiled.zones,

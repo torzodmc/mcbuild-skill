@@ -429,7 +429,8 @@ export function executePolarRepeatOp(
 
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i];
-    const [rsx, , rsz] = transformSize(comp.size, e.rot);
+    const resolvedComp = resolveComponentDefinition(comp);
+    const [rsx, , rsz] = transformSize(resolvedComp.size, e.rot);
     const at: Vec3 = [
       cx + e.dx - Math.floor(rsx / 2),
       cy,
