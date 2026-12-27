@@ -280,6 +280,10 @@ export interface SpatialZoneStats {
   darkSpawnTiles: number;
   volume?: number;
   nonAirBlocks?: number;
+  floorCoveragePct?: number;
+  wallDetailCount?: number;
+  ceilingDetailCount?: number;
+  coveredWindowsCount?: number;
 }
 
 export interface SpatialSummary {

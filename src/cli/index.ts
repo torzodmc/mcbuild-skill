@@ -18,6 +18,7 @@ import {
   renderBuildSummary,
   renderElevationSummary,
 } from '../core/ascii/ascii-renderer.ts';
+import { analyzeRoomMap, renderRoomMapsText } from '../core/ascii/room-map.ts';
 import {
   detectDistinctFloorYs,
   renderAssemblyOverviewPng,
@@ -90,7 +91,8 @@ function printHelp(): void {
   console.log(`MCBuild CLI — AI Minecraft Blueprint Compiler, 3D Viewer & Exporter
 
 Usage:
-  mcbuild check <file.mcbuild.json|.mcassembly.json> [--no-render] [--no-launcher] [--png out.png] [--split] [--out-dir <dir>] [--wireframe] [--focus id|x0,y0,z0,x1,y1,z1]
+  mcbuild check <file.mcbuild.json|.mcassembly.json> [--no-render] [--no-launcher] [--png out.png] [--split] [--interiors|--no-interiors] [--out-dir <dir>] [--wireframe] [--focus id|x0,y0,z0,x1,y1,z1]
+  mcbuild room-map <file.mcbuild.json> [--zone <id>] [--json]
   mcbuild sim <file.mcbuild.json> [--ticks 200] [--trigger <id>] [--inspect x,y,z] [--json]
   mcbuild render <file.mcbuild.json|.mcassembly.json> [-o out.png] [--views ...] [--split] [--out-dir <dir>] [--wireframe] [--focus id|x0,y0,z0,x1,y1,z1] [--no-markers]
   mcbuild snap <file.mcbuild.json|.mcassembly.json|.litematic|.schem|.nbt> [--all-rooms] [--corners] [--all-stairs] [--all-floors] [--zone <id>] [--shot "..."] [--shots-file <json>] [--size WxH] [--out-dir <dir>] [--no-markers]
@@ -1539,6 +1541,35 @@ async function main(): Promise<void> {
     console.log(
       `Exported ${ext} (${bytes.byteLength} bytes, ${compiled.stats.nonAirBlocks} blocks, DataVersion=${meta.mcDataVersion}) -> ${absOut}`
     );
+    return;
+  }
+
+  if (cmd === 'room-map') {
+    const fileArg = args[1];
+    if (!fileArg) {
+      console.error('Usage: mcbuild room-map <file.mcbuild.json> [--zone <id>] [--json]');
+      process.exit(1);
+    }
+    const absFile = resolve(process.cwd(), fileArg);
+    const compiled = loadAndCompileBlueprintWithAreas(absFile, registry);
+    const spatial = lintSpatial(compiled.grid, registry, compiled.blueprint, compiled.zones);
+    const zoneFilter = getAllArgValues(args, '--zone');
+    const asJson = args.includes('--json');
+
+    if (asJson) {
+      const filterSet = zoneFilter.length > 0 ? new Set(zoneFilter) : null;
+      const rooms = Object.values(compiled.zones)
+        .filter((z) =>
+          filterSet
+            ? filterSet.has(z.name)
+            : z.kind === 'room' || z.kind === 'hallway' || z.kind === 'stairwell'
+        )
+        .map((z) => analyzeRoomMap(compiled.grid, z, spatial));
+      console.log(JSON.stringify({ name: compiled.blueprint.meta.name, rooms }, null, 2));
+      return;
+    }
+
+    console.log(renderRoomMapsText(compiled.grid, compiled.zones, spatial, { zoneFilter }));
     return;
   }
 

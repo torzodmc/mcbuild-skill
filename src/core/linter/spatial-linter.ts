@@ -11,6 +11,7 @@ import type { BuildBlueprint } from '../schema.ts';
 import type { BlockRegistry } from '../registry/block-registry.ts';
 import { dirOffset, oppositeDir } from '../registry/transform.ts';
 import { isFullSolidCube } from '../compiler/auto-state.ts';
+import { computeZoneRichnessStats } from '../ascii/room-map.ts';
 import { VoxelGrid, isAirName } from '../voxel-grid.ts';
 
 const HORIZONTAL_DIRS: HorizontalDir[] = ['north', 'east', 'south', 'west'];
@@ -1036,6 +1037,31 @@ export function lintSpatial(
         Math.floor((z0 + z1) / 2),
       ];
 
+      const isInteriorRoom =
+        zone.kind === 'room' || zone.kind === 'hallway' || zone.kind === 'stairwell';
+      let floorCoveragePct: number | undefined;
+      let wallDetailCount: number | undefined;
+      let ceilingDetailCount: number | undefined;
+      let coveredWindowsCount: number | undefined;
+
+      if (isInteriorRoom && !isTechnical) {
+        const { stats: rich, coveredWindowPositions } = computeZoneRichnessStats(grid, zone);
+        floorCoveragePct = rich.floorCoveragePct;
+        wallDetailCount = rich.wallDetailCount;
+        ceilingDetailCount = rich.ceilingDetailCount;
+        coveredWindowsCount = rich.coveredWindowsCount;
+        for (const cPos of coveredWindowPositions.slice(0, 6)) {
+          issues.push({
+            severity: 'warning',
+            code: 'WINDOW_COVERED_INTERIOR',
+            pos: cPos,
+            block: grid.getName(cPos[0], cPos[1], cPos[2]),
+            message: `Interior block ${grid.getName(cPos[0], cPos[1], cPos[2])} in zone "${zoneName}" at [${cPos.join(', ')}] covers the inside of a window.`,
+            suggestion: 'Shift interior furnishings aside or use place_in_zone with avoidWindows: true so windows remain unobstructed.',
+          });
+        }
+      }
+
       zoneStatsList.push({
         name: zoneName,
         kind: zone.kind,
@@ -1045,6 +1071,10 @@ export function lintSpatial(
         darkSpawnTiles,
         volume,
         nonAirBlocks,
+        floorCoveragePct,
+        wallDetailCount,
+        ceilingDetailCount,
+        coveredWindowsCount,
       });
 
       const checkReach =
